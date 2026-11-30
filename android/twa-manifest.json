@@ -12,7 +12,7 @@
   "navigationDividerColorDark": "#000000",
   "backgroundColor": "#EEF3F6",
   "enableNotifications": false,
-  "startUrl": "/",
+  "startUrl": "/?source=android",
   "iconUrl": "https://gridglass.in/static/icon-512.png",
   "maskableIconUrl": "https://gridglass.in/static/icon-512.png",
   "splashScreenFadeOutDuration": 300,
@@ -20,7 +20,7 @@
     "path": "./upload-key.jks",
     "alias": "upload"
   },
-  "appVersionName": "1.0.0",
+  "appVersionName": "1.0.1",
   "appVersionCode": 1,
   "shortcuts": [],
   "generatorApp": "unknown",
@@ -81,5 +81,5 @@
   ],
   "launchHandlerClientMode": "focus-existing",
   "displayOverride": [],
-  "appVersion": "1.0.0"
+  "appVersion": "1.0.1"
 }

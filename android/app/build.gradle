@@ -23,7 +23,7 @@ plugins {
 def twaManifest = [
     applicationId: 'com.gridglass.app',
     hostName: 'gridglass.in', // The domain being opened in the TWA.
-    launchUrl: '/', // The start path for the TWA. Must be relative to the domain.
+    launchUrl: '/?source=android', // The start path for the TWA. Must be relative to the domain.
     name: 'Gridglass', // The application name.
     launcherName: 'Gridglass', // The name shown on the Android Launcher.
     themeColor: '#0F766E', // The color used for the status bar.
@@ -59,7 +59,7 @@ android {
         targetSdkVersion 36
         // CI passes ANDROID_VERSION_CODE (the workflow run number), so every upload to Play is higher.
         versionCode Integer.parseInt(System.getenv("ANDROID_VERSION_CODE") ?: "1")
-        versionName "1.0.0"
+        versionName "1.0.1"
 
         // The name for the application
         resValue "string", "appName", twaManifest.name

@@ -54,7 +54,8 @@ def test_android_project_matches_the_site():
     twa = json.loads((ANDROID / "twa-manifest.json").read_text())
     web = json.loads((Path(__file__).resolve().parent.parent / "gridglass/static/manifest.webmanifest").read_text())
     assert twa["packageId"] == TestConfig.ANDROID_PACKAGE
-    assert twa["host"] == "gridglass.in" and twa["startUrl"] == web["start_url"]
+    # The app opens with ?source=android so the site knows it is inside the Play app (rate.js)
+    assert twa["host"] == "gridglass.in" and twa["startUrl"] == web["start_url"] + "?source=android"
     assert twa["themeColor"] == web["theme_color"] and twa["backgroundColor"] == web["background_color"]
     assert twa["shareTarget"]["action"] == "https://gridglass.in" + web["share_target"]["action"]
     # Android only understands MIME types in share filters; a bare ".csv" would break the install.

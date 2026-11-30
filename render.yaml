@@ -20,3 +20,7 @@ services:
         sync: false
       - key: ANDROID_CERT_SHA256 # Play app signing fingerprints, see android/README.md
         sync: false
+      - key: FEEDBACK_WEBHOOK_URL # Google Apps Script URL that saves ratings to a Sheet, see DEPLOY.md
+        sync: false
+      - key: ADMIN_TOKEN          # long random text; read ratings at /admin/feedback?token=…
+        sync: false

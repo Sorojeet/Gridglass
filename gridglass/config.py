@@ -42,6 +42,12 @@ class Config:
     ANDROID_PACKAGE = os.environ.get("ANDROID_PACKAGE", "com.gridglass.app").strip()
     ANDROID_CERT_SHA256 = os.environ.get("ANDROID_CERT_SHA256", "").strip()
 
+    # Ratings people send from the app (gridglass/feedback.py). FEEDBACK_WEBHOOK_URL gets a copy of each
+    # one as JSON (e.g. a Google Apps Script that adds a row to a Google Sheet, see DEPLOY.md);
+    # ADMIN_TOKEN unlocks /admin/feedback?token=… to read them. Both empty: ratings are only kept on disk.
+    FEEDBACK_WEBHOOK_URL = os.environ.get("FEEDBACK_WEBHOOK_URL", "").strip()
+    ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "").strip()
+
     # Behind a hosting proxy (Render, Railway, nginx) set TRUST_PROXY=1 so client IPs and https are seen correctly.
     TRUST_PROXY = _int("TRUST_PROXY", 0)
 
@@ -52,6 +58,7 @@ class Config:
     RATELIMIT_HEADERS_ENABLED = True
     RATE_LIMIT_API = os.environ.get("RATE_LIMIT_API", "600 per minute")
     RATE_LIMIT_UPLOADS = os.environ.get("RATE_LIMIT_UPLOADS", "10 per minute; 60 per hour")
+    RATE_LIMIT_FEEDBACK = os.environ.get("RATE_LIMIT_FEEDBACK", "5 per minute; 20 per day")
     RATE_LIMIT_EXPORTS = os.environ.get("RATE_LIMIT_EXPORTS", "30 per minute; 300 per hour")
 
 

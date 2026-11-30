@@ -44,6 +44,7 @@ export const icon = (name, cls = '') =>
   `<svg class="ico ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] ?? name}</svg>`;
 
 export const UI = {
+  star: '<path d="M12 3.8l2.5 5.1 5.6.8-4.1 3.9 1 5.6L12 16.5l-5 2.7 1-5.6-4.1-3.9 5.6-.8z"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.1-2.4 3.6M12 17.2v.1"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
   home: '<path d="M4 11.5 12 4.5l8 7"/><path d="M6.5 9.8V19a1 1 0 0 0 1 1H10v-5.5h4V20h2.5a1 1 0 0 0 1-1V9.8"/>',

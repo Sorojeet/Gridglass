@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Ratings · Gridglass</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="stylesheet" href="/static/css/site.css">
+</head>
+<body class="site">
+  <main class="site-main">
+    <section class="prose">
+      <h1>Ratings</h1>
+      {% if count %}
+      <p class="lede">{{ "%.1f"|format(average) }} out of 5 from {{ count }} rating{{ '' if count == 1 else 's' }}.</p>
+      <ul class="fb-spread">
+        {% for n, c in spread.items() %}<li>{{ '★' * n }}{{ '☆' * (5 - n) }} <strong>{{ c }}</strong></li>{% endfor %}
+      </ul>
+      {% else %}
+      <p class="lede">No ratings yet.</p>
+      {% endif %}
+      <p class="hint">Only ratings since the server last restarted are shown here.{% if webhook %} Every rating is also sent to your Google Sheet.{% else %} Set FEEDBACK_WEBHOOK_URL to keep a permanent copy (see DEPLOY.md).{% endif %}</p>
+    </section>
+    {% if count %}
+    <div class="table-wrap glass fb-table">
+      <table>
+        <thead><tr><th>When (UTC)</th><th>Stars</th><th>Comment</th><th>From</th><th>Screen</th><th>Version</th></tr></thead>
+        <tbody>
+          {% for e in entries %}
+          <tr><td>{{ e.at[:16].replace('T', ' ') }}</td><td>{{ e.stars }}</td><td>{{ e.comment }}</td><td>{{ 'Android app' if e.source == 'android' else 'Website' }}</td><td>{{ e.screen }}</td><td>{{ e.version }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </main>
+</body>
+</html>

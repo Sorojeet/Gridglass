@@ -16,7 +16,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .config import Config
 
-__version__ = "1.29.0"
+__version__ = "1.30.0"
 log = logging.getLogger("gridglass")
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 
@@ -61,6 +61,10 @@ def create_app(config: type[Config] = Config, **overrides: Any) -> Flask:
     Pivot.max_columns = app.config["MAX_PIVOT_COLUMNS"]
 
     app.register_blueprint(bp)
+
+    from .feedback import bp as feedback_bp
+
+    app.register_blueprint(feedback_bp)
 
     @app.get("/healthz")
     def healthz():

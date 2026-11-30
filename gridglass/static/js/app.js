@@ -3,6 +3,7 @@ import {
   toDraft, toStep,
 } from './tools.js';
 import { hrefFor, searchTools } from './search.js';
+import { initRating, noteSuccess, openRating } from './rate.js';
 import { DEFAULT_OPTIONS, MAX_CATEGORIES, PALETTES, arrange, chartData, chartSVG, labelParts, saveChart, themeColors } from './chart.js';
 
 const API = '/api/v1';
@@ -162,10 +163,12 @@ function remember(file) {
 
 async function boot() {
   setTheme(document.documentElement.dataset.theme, false);
+  initRating({ api, toast });
   document.addEventListener('click', (e) => {
     if (e.target.closest('[data-action="theme"]')) {
       setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
     }
+    if (e.target.closest('[data-action="rate"]')) openRating(location.hash.replace(/^#\/?/, '').split(/[/?]/)[0] || 'home');
   });
   api('/config').then((c) => Object.assign(config, c)).catch(() => {});
   let saved = null;
@@ -470,7 +473,8 @@ function renderHome() {
         `<button type="button" class="chip" data-cat="${k}" aria-pressed="${k === homeCat}">${l}</button>`).join('')}
     </nav>
     <section class="tool-grid" id="grid" aria-label="Tools"></section>
-    ${privacy()}`;
+    ${privacy()}
+    <p class="rate-link"><button class="btn-link" type="button" data-action="rate">${ui('star')} Rate Gridglass</button></p>`;
   fillGrid();
   $('#q').addEventListener('input', (e) => { homeQuery = e.target.value; fillGrid(); });
   if (desktop.matches && matchMedia('(hover: hover)').matches) $('#q').focus({ preventScroll: true }); // type straight away (no keyboard pops up)
@@ -2646,6 +2650,7 @@ function download(fmt, btn, opts = {}) {
   return withBusy(btn, async () => {
     const { blob, name } = await fetchExport(fmt, opts);
     saveBlob(blob, name);
+    noteSuccess('download');
   });
 }
 
@@ -2653,7 +2658,7 @@ function share(fmt, btn, opts = {}) {
   return withBusy(btn, async () => {
     const { blob, name } = await fetchExport(fmt, opts);
     const file = new File([blob], name, { type: blob.type });
-    if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: name });
+    if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: name }); noteSuccess('share'); }
     else toast("This browser can't share files — use Download instead.");
   });
 }
