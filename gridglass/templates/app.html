@@ -16,7 +16,11 @@
   <link rel="preload" href="/static/fonts/manrope-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/css/app.css">
 </head>
-<body>
+<body{% if boot_screen %} class="booting"{% endif %}>
+  {% if boot_screen %}<div id="boot" class="boot" aria-hidden="true">
+    <svg class="boot-logo" width="112" height="112" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#0F766E"/><path d="M128 188h256M128 256h256M128 324h256M212 128v256M300 128v256" stroke="#fff" stroke-width="26" stroke-linecap="round" fill="none" opacity=".92"/></svg>
+    <span class="boot-bar"><i></i></span>
+  </div>{% endif %}
   <a class="skip" href="#view">Skip to content</a>
   <div class="blobs" aria-hidden="true"><i></i><i></i><i></i></div>
   <main id="view" tabindex="-1">

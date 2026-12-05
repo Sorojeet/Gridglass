@@ -2131,3 +2131,60 @@ def test_query_group_comes_first_on_home(phone):
     page.click('[data-action="sample"]')
     page.click('.working a[href="#/tool/select_rows"]')
     expect(page.locator("#pv tbody tr")).to_have_count(45)
+
+
+# ----------------------------------------------------------------------------- ratings
+
+def test_rate_from_home(phone, server):
+    page = phone.open("/")
+    page.click('[data-action="rate"]')
+    dlg = page.locator("dialog.rate")
+    expect(dlg).to_be_visible()
+    expect(dlg.locator('[data-rate="send"]')).to_be_disabled()
+    dlg.locator(".rate-stars label").nth(3).click()
+    expect(dlg.locator(".rate-label")).to_have_text("Good")
+    expect(dlg.locator(".rate-stars label.on")).to_have_count(4)
+    dlg.locator("textarea").fill("Please add VLOOKUP")
+    with page.expect_response("**/api/v1/feedback") as resp:
+        dlg.locator('[data-rate="send"]').click()
+    body = resp.value.request.post_data_json
+    assert resp.value.status == 201 and body["stars"] == 4 and body["comment"] == "Please add VLOOKUP"
+    assert body["source"] == "web" and body["screen"] == "home"
+    expect(dlg.locator("h2")).to_have_text("Thank you!")
+    expect(dlg.locator('[data-rate="play"]')).to_have_count(0)  # Google Play link only inside the Android app
+    dlg.locator('[data-rate="done"]').click()
+    expect(page.locator("dialog.rate")).to_have_count(0)
+
+
+def test_asked_to_rate_after_second_download_and_play_link_in_android_app(phone):
+    page = phone.open("/?source=android#/tool/remove_duplicates")
+    assert "source=" not in page.url  # the marker is removed from the address
+    page.click('[data-action="sample"]')
+    page.wait_for_selector("#pv table")
+    apply(page)
+    download(page, "csv")
+    page.wait_for_timeout(1800)
+    expect(page.locator("dialog.rate")).to_have_count(0)  # not after the first one
+    download(page, "csv")
+    dlg = page.locator("dialog.rate")
+    expect(dlg).to_be_visible(timeout=4000)
+    expect(dlg.locator('[data-rate="later"]')).to_have_text("Not now")
+    dlg.locator(".rate-stars label").nth(4).click()
+    with page.expect_response("**/api/v1/feedback") as resp:
+        dlg.locator('[data-rate="send"]').click()
+    assert resp.value.request.post_data_json["source"] == "android"
+    assert resp.value.request.post_data_json["screen"] == "download"
+    expect(dlg.locator('[data-rate="play"]')).to_have_attribute("href", "market://details?id=com.gridglass.app")
+    dlg.locator('[data-rate="done"]').click()
+    download(page, "csv")
+    page.wait_for_timeout(1800)
+    expect(page.locator("dialog.rate")).to_have_count(0)  # rated: never asked again
+
+
+def test_android_loading_screen_fades_after_first_screen(phone):
+    page = phone.open("/?source=android")
+    expect(page.locator(".tool-card").first).to_be_visible()
+    expect(page.locator("#boot")).to_have_count(0, timeout=3000)  # gone once the home screen is drawn
+    assert "booting" not in (page.locator("body").get_attribute("class") or "")
+    page.goto(phone.base + "/")
+    expect(page.locator("#boot")).to_have_count(0)  # the website never shows it

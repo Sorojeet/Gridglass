@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Splash screen and navigation bar background when the phone is in dark mode (matches the site's dark theme). -->
+<resources>
+    <color name="backgroundColor">#070B12</color>
+</resources>

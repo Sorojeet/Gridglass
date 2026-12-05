@@ -84,8 +84,33 @@ The second command runs the real browser tests against your live site. Keep it t
 | `CANONICAL_HOST` | (none) | Main address, e.g. `gridglass.in`; www and *.onrender.com redirect to it |
 | `ADSENSE_CLIENT` | (none) | `ca-pub-…`; enables ads.txt and ads on information pages only |
 | `ANDROID_CERT_SHA256` | (none) | SHA-256 fingerprints of the Play app's signing keys, comma-separated; enables `/.well-known/assetlinks.json` (see `android/README.md`) |
+| `FEEDBACK_WEBHOOK_URL` | (none) | Where to send a copy of each rating (see "Ratings" below); without it ratings are lost on each deploy |
+| `ADMIN_TOKEN` | (none) | Long random text; read ratings at `/admin/feedback?token=…` (404 when unset) |
 | `ANDROID_PACKAGE` | `com.gridglass.app` | The Play app's package name |
 | `GUNICORN_TIMEOUT` | 300 | Seconds a request may take (big uploads on slow connections) |
+
+## Ratings
+
+People can rate Gridglass (1–5 stars and a comment) from **Rate Gridglass** on the home screen, and are asked
+once after their second download. Ratings are saved on the server, but a Render deploy wipes its disk, so send
+a copy to a Google Sheet:
+
+1. Create a Google Sheet. Put `at, stars, comment, source, screen, version` in row 1.
+2. **Extensions → Apps Script**, replace the code with:
+
+   ```js
+   function doPost(e) {
+     const r = JSON.parse(e.postData.contents);
+     SpreadsheetApp.getActiveSpreadsheet().getSheets()[0]
+       .appendRow([r.at, r.stars, r.comment, r.source, r.screen, r.version]);
+     return ContentService.createTextOutput('ok');
+   }
+   ```
+
+3. **Deploy → New deployment → Web app**: execute as *Me*, access *Anyone*. Copy the web app URL.
+4. On Render, set `FEEDBACK_WEBHOOK_URL` to that URL.
+
+`/admin/feedback?token=<ADMIN_TOKEN>` shows the ratings received since the server last started.
 
 ## Notes
 

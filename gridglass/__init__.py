@@ -16,7 +16,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .config import Config
 
-__version__ = "1.29.0"
+__version__ = "1.31.0"
 log = logging.getLogger("gridglass")
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 
@@ -61,6 +61,10 @@ def create_app(config: type[Config] = Config, **overrides: Any) -> Flask:
     Pivot.max_columns = app.config["MAX_PIVOT_COLUMNS"]
 
     app.register_blueprint(bp)
+
+    from .feedback import bp as feedback_bp
+
+    app.register_blueprint(feedback_bp)
 
     @app.get("/healthz")
     def healthz():
@@ -113,8 +117,11 @@ def create_app(config: type[Config] = Config, **overrides: Any) -> Flask:
 
     @app.get("/")
     def index():
-        resp = app.response_class(render_template("app.html", site_url=site_url(), adsense_client=client),
-                                  mimetype="text/html")
+        # Opened from the Play Store app: cover the first paint with a loading screen that matches its splash.
+        from_app = (request.args.get("source") == "android"
+                    or (request.referrer or "").startswith("android-app://" + app.config["ANDROID_PACKAGE"]))
+        resp = app.response_class(render_template("app.html", site_url=site_url(), adsense_client=client,
+                                                  boot_screen=from_app), mimetype="text/html")
         resp.headers["Cache-Control"] = "no-cache"
         return resp
 
