@@ -2179,3 +2179,12 @@ def test_asked_to_rate_after_second_download_and_play_link_in_android_app(phone)
     download(page, "csv")
     page.wait_for_timeout(1800)
     expect(page.locator("dialog.rate")).to_have_count(0)  # rated: never asked again
+
+
+def test_android_loading_screen_fades_after_first_screen(phone):
+    page = phone.open("/?source=android")
+    expect(page.locator(".tool-card").first).to_be_visible()
+    expect(page.locator("#boot")).to_have_count(0, timeout=3000)  # gone once the home screen is drawn
+    assert "booting" not in (page.locator("body").get_attribute("class") or "")
+    page.goto(phone.base + "/")
+    expect(page.locator("#boot")).to_have_count(0)  # the website never shows it

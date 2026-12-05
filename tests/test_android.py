@@ -63,3 +63,23 @@ def test_android_project_matches_the_site():
     assert 'android:mimeType=".' not in manifest
     gradle = (ANDROID / "app/build.gradle").read_text()
     assert "localhost" not in gradle and "hostName: 'gridglass.in'" in gradle
+
+
+def test_loading_screen_only_for_the_android_app(tmp_path):
+    c = make(tmp_path)
+    assert 'id="boot"' in c.get("/?source=android").get_data(as_text=True)
+    assert 'id="boot"' in c.get("/", headers={"Referer": "android-app://com.gridglass.app/"}).get_data(as_text=True)
+    assert 'id="boot"' not in c.get("/").get_data(as_text=True)
+    assert 'id="boot"' not in c.get("/", headers={"Referer": "android-app://com.other.app/"}).get_data(as_text=True)
+
+
+def test_android_splash_matches_the_loading_screen():
+    Image = pytest.importorskip("PIL.Image")
+    res = ANDROID / "app/src/main/res"
+    for d, scale in {"mdpi": 1, "xxxhdpi": 4}.items():
+        im = Image.open(res / f"drawable-{d}/splash.png")
+        assert im.size == (300 * scale, 300 * scale)
+        left, top, right, bottom = im.split()[3].getbbox()  # the logo: 112dp, centred like .boot-logo
+        assert abs((right - left) - 112 * scale) <= 2 * scale and abs(left - 94 * scale) <= 2 * scale
+    night = (res / "values-night/colors.xml").read_text()
+    assert "#070B12" in night  # the site's dark --ground

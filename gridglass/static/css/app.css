@@ -830,3 +830,19 @@ dialog.rate::backdrop { background: rgba(4, 8, 16, 0.45); -webkit-backdrop-filte
 /* admin ratings page */
 .fb-spread { list-style: none; padding: 0 !important; font-size: 15px; }
 .fb-table { max-height: none; }
+
+/* ----------------------------------------------------------------- loading screen (Android app only)
+   Same background and logo as the app's Android splash, so the hand-over is seamless; it stays until the
+   first screen is drawn and fonts are in, then fades. If the script never runs it still leaves after 8 s. */
+.boot {
+  position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center;
+  background: var(--ground); animation: boot-out 0.3s ease 8s forwards;
+}
+.boot-logo { width: 112px; height: 112px; } /* centred, as on the Android splash, so nothing moves */
+.boot-bar { position: absolute; top: calc(50% + 92px); left: calc(50% - 48px); width: 96px; height: 4px; border-radius: 4px; overflow: hidden; background: var(--line); }
+.boot-bar i { position: absolute; inset: 0; width: 40%; border-radius: inherit; background: var(--accent); animation: boot-bar 1.1s ease-in-out infinite; }
+.boot.done { animation: boot-out 0.28s ease forwards; }
+body.booting { overflow: hidden; }
+@keyframes boot-out { to { opacity: 0; visibility: hidden; } }
+@keyframes boot-bar { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+@media (prefers-reduced-motion: reduce) { .boot-bar i { animation: none; width: 100%; opacity: 0.5; } }

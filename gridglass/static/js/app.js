@@ -177,7 +177,7 @@ async function boot() {
     try { remember((await api(`/files/${saved}`)).file); } catch { remember(null); }
   }
   window.addEventListener('hashchange', navigate);
-  route();
+  try { await route(); } finally { hideBootScreen(); }
   // Installed on a computer: "Open with Gridglass" on a CSV or spreadsheet file lands here.
   if ('launchQueue' in window) {
     window.launchQueue.setConsumer(async ({ files }) => {
@@ -186,6 +186,18 @@ async function boot() {
     });
   }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
+
+/** The Android app's loading screen (app.html): fade it once the first screen is drawn and its fonts are in. */
+async function hideBootScreen() {
+  const boot = document.getElementById('boot');
+  if (!boot) return;
+  await Promise.race([document.fonts?.ready, new Promise((r) => { setTimeout(r, 1500); })]);
+  await new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); });
+  boot.classList.add('done');
+  document.body.classList.remove('booting');
+  boot.addEventListener('animationend', () => boot.remove(), { once: true });
+  setTimeout(() => boot.remove(), 600);
 }
 
 // ============================================================================ routing & shared bits
