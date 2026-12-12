@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Gridglass logo (gridglass/static/icon.svg), 128dp, centred in the 288dp splash icon area. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288">
+    <group android:translateX="80" android:translateY="80" android:scaleX="0.25" android:scaleY="0.25">
+        <path
+            android:fillColor="#0F766E"
+            android:pathData="M112,0H400A112,112 0,0 1,512 112V400A112,112 0,0 1,400 512H112A112,112 0,0 1,0 400V112A112,112 0,0 1,112 0Z" />
+        <path
+            android:strokeColor="#EBFFFFFF"
+            android:strokeWidth="26"
+            android:strokeLineCap="round"
+            android:pathData="M128,188h256M128,256h256M128,324h256M212,128v256M300,128v256" />
+    </group>
+</vector>

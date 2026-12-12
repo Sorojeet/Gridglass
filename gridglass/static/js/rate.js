@@ -1,9 +1,12 @@
 // Ratings: 1-5 stars and an optional comment, sent to /api/v1/feedback.
 // Asked once, after the second file someone downloads or shares; always available from "Rate Gridglass" on
 // the home screen. Inside the Play Store app there is also a link to rate Gridglass on Google Play.
+import { native, playReview } from './native.js';
+
 const KEY = 'gg.rating';
 const ASK_AFTER = 2;            // successful downloads/shares before asking
 const ASK_AGAIN_DAYS = 21;      // after "Not now"
+const PLAY_CARD_AFTER = 5;      // Android app: Google Play's rating card after the fifth
 const PLAY_ID = 'com.gridglass.app';
 const LABELS = ['', 'Poor', 'Not great', 'OK', 'Good', 'Excellent'];
 const STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z"/></svg>';
@@ -33,6 +36,7 @@ function noteAndroidLaunch() {
 }
 
 export function inAndroidApp() {
+  if (native) return true;
   try { return sessionStorage.getItem('gg.android') === '1'; } catch { return false; }
 }
 
@@ -41,6 +45,8 @@ export function noteSuccess(screen) {
   const s = load();
   s.done = (s.done || 0) + 1;
   save(s);
+  // In the Android app, Google Play's own rating card, at a different moment from our own question.
+  if (native && s.done === PLAY_CARD_AFTER) playReview();
   if (s.rated || s.done < ASK_AFTER) return;
   if (s.later && Date.now() - s.later < ASK_AGAIN_DAYS * 864e5) return;
   setTimeout(() => { if (!document.querySelector('dialog.rate[open]')) openRating(screen, true); }, 1400);

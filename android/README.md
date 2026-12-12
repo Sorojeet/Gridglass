@@ -1,18 +1,35 @@
 # Gridglass for Android (Google Play)
 
-A Trusted Web Activity: a small Android app that opens https://gridglass.in full-screen in Chrome.
-It has no code of its own beyond the launcher, so every website deploy updates the app too.
-Sharing a file to Gridglass and opening CSV/Excel files with it work as in the installed web app.
+A Kotlin app (package `com.gridglass.app`) that shows Gridglass in its own screen. The app's screen is
+the website's own page (HTML, CSS, JavaScript), **packed inside the app**, so it opens instantly and
+never waits for the server to wake up. The tools still run on the server (`https://gridglass.in/api/`).
 
-- Package name: `com.gridglass.app` (fixed forever once uploaded to Play).
-- Generated with [Bubblewrap](https://github.com/GoogleChromeLabs/bubblewrap) from `twa-manifest.json`,
-  then edited: Android share filters list MIME types only, and signing and the version code come
-  from the environment (`app/build.gradle`).
+How it fits together:
+
+- `bundle_web.py` renders the app page and copies `gridglass/static` into `app/src/main/assets/web`
+  (not committed; CI runs it before every build).
+- `MainActivity.kt` serves that copy at `https://gridglass.in/` from inside the app (`Routes.kt` decides
+  what comes from the app, what from the server, and what opens in the browser: guides, privacy and other
+  website pages open in a browser tab, so the app shows no ads).
+- `NativeBridge.kt` is `window.GGNative` in the page (`gridglass/static/js/native.js` is the other side):
+  saving to Downloads/Gridglass, the share sheet, files shared *to* Gridglass, the theme for the status
+  bar, and Google Play's rating card.
+- Android's splash screen stays until the page says its first screen is drawn.
+
+The launcher entry is still called `LauncherActivity`, as in the earlier web-wrapper versions (1.0.x),
+so home-screen icons keep working after the update.
 
 ## Building
 
-GitHub Actions -> **Android app** -> **Run workflow**. It builds a signed `.aab` and attaches it to the run
-(download it from the run's page). Each run's number is the version code, so every build can be uploaded.
+GitHub Actions -> **Android app** -> **Run workflow**. It packs the screens, runs the Kotlin tests, builds a
+signed `.aab` and attaches it to the run. Each run's number is the version code, so every build can be
+uploaded. Bump `versionName` in `app/build.gradle` for each release.
+
+Locally (needs the Android SDK and Python):
+
+    pip install -e .
+    python android/bundle_web.py
+    cd android && ./gradlew testReleaseUnitTest bundleRelease
 
 It needs two repository secrets (Settings -> Secrets and variables -> Actions):
 
@@ -24,21 +41,7 @@ It needs two repository secrets (Settings -> Secrets and variables -> Actions):
 Keep a copy of the keystore and password somewhere safe. With Play App Signing (the default) Google
 holds the real signing key; if the upload key is lost, ask Play Console support to reset it.
 
-To make your own key instead:
-`keytool -genkeypair -keystore upload-key.jks -storetype PKCS12 -alias upload -keyalg RSA -keysize 4096 -validity 10000`
-then `base64 -w0 upload-key.jks`.
+## When the website changes
 
-## Full-screen (no URL bar): Digital Asset Links
-
-Android only hides the URL bar if https://gridglass.in/.well-known/assetlinks.json lists the app's
-signing certificate. Set `ANDROID_CERT_SHA256` on Render to a comma-separated list of:
-
-1. the **app signing key** SHA-256 from Play Console -> Test and release -> App integrity
-   (appears after the first upload), and
-2. the **upload key** SHA-256 (printed by the workflow), so builds installed directly also work.
-
-## Releasing a new version of the app
-
-Only needed when something in `android/` changes (name, icon, colours, share types); website changes
-reach the app on their own. Edit `twa-manifest.json` and the generated files to match, bump
-`versionName` in `app/build.gradle`, run the workflow and upload the new `.aab`.
+Website changes reach the app's screens only with a new app release (the screens are packed inside
+it). The API stays at `/api/v1`, so older app versions keep working with a newer server.

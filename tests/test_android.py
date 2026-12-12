@@ -51,18 +51,44 @@ def test_bad_package_is_refused(tmp_path):
 
 
 def test_android_project_matches_the_site():
-    twa = json.loads((ANDROID / "twa-manifest.json").read_text())
-    web = json.loads((Path(__file__).resolve().parent.parent / "gridglass/static/manifest.webmanifest").read_text())
-    assert twa["packageId"] == TestConfig.ANDROID_PACKAGE
-    # The app opens with ?source=android so the site knows it is inside the Play app (rate.js)
-    assert twa["host"] == "gridglass.in" and twa["startUrl"] == web["start_url"] + "?source=android"
-    assert twa["themeColor"] == web["theme_color"] and twa["backgroundColor"] == web["background_color"]
-    assert twa["shareTarget"]["action"] == "https://gridglass.in" + web["share_target"]["action"]
-    # Android only understands MIME types in share filters; a bare ".csv" would break the install.
-    manifest = (ANDROID / "app/src/main/AndroidManifest.xml").read_text()
-    assert 'android:mimeType=".' not in manifest
+    """The native app (android/) shows the site's own page; its settings must agree with the site."""
     gradle = (ANDROID / "app/build.gradle").read_text()
-    assert "localhost" not in gradle and "hostName: 'gridglass.in'" in gradle
+    assert f"applicationId '{TestConfig.ANDROID_PACKAGE}'" in gradle
+    web = json.loads((Path(__file__).resolve().parent.parent / "gridglass/static/manifest.webmanifest").read_text())
+    light = (ANDROID / "app/src/main/res/values/colors.xml").read_text()
+    night = (ANDROID / "app/src/main/res/values-night/colors.xml").read_text()
+    assert web["background_color"].upper() in light.upper() and "#070B12" in night  # the site's --ground colours
+    manifest = (ANDROID / "app/src/main/AndroidManifest.xml").read_text()
+    assert 'android:mimeType=".' not in manifest  # Android only understands MIME types in share filters
+    for t in web["share_target"]["params"]["files"][0]["accept"]:
+        if "/" in t:
+            assert f'android:mimeType="{t}"' in manifest, t
+    # The old launcher name stays, so home-screen icons from the web-wrapper versions keep working.
+    assert 'android:name=".LauncherActivity"' in manifest and "category.LAUNCHER" in manifest
+    kotlin = (ANDROID / "app/src/main/java/com/gridglass/app/Routes.kt").read_text()
+    assert 'const val HOST = "gridglass.in"' in kotlin
+
+
+def test_packed_app_page(tmp_path):
+    """android/bundle_web.py packs the page without ads or the web loading screen, and every script it uses."""
+    import importlib.util
+    import shutil
+
+    spec = importlib.util.spec_from_file_location("bundle_web", ANDROID / "bundle_web.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.OUT = tmp_path / "web"
+    assert mod.main() == 0
+    html = (mod.OUT / "index.html").read_text()
+    assert 'id="boot"' not in html and "adsbygoogle" not in html and "google-adsense-account" not in html
+    assert (mod.OUT / "static/js/native.js").exists() and not (mod.OUT / "static/sw.js").exists()
+    import re
+    for ref in re.findall(r'(?:src|href)="(/static/[^"?]+)', html):
+        assert (mod.OUT / ref.lstrip("/")).exists(), ref
+    js = (mod.OUT / "static/js/app.js").read_text()
+    for name in re.findall(r"from '\./([\w-]+\.js)'", js):
+        assert (mod.OUT / "static/js" / name).exists(), name
+    shutil.rmtree(mod.OUT)
 
 
 def test_loading_screen_only_for_the_android_app(tmp_path):
@@ -71,15 +97,3 @@ def test_loading_screen_only_for_the_android_app(tmp_path):
     assert 'id="boot"' in c.get("/", headers={"Referer": "android-app://com.gridglass.app/"}).get_data(as_text=True)
     assert 'id="boot"' not in c.get("/").get_data(as_text=True)
     assert 'id="boot"' not in c.get("/", headers={"Referer": "android-app://com.other.app/"}).get_data(as_text=True)
-
-
-def test_android_splash_matches_the_loading_screen():
-    Image = pytest.importorskip("PIL.Image")
-    res = ANDROID / "app/src/main/res"
-    for d, scale in {"mdpi": 1, "xxxhdpi": 4}.items():
-        im = Image.open(res / f"drawable-{d}/splash.png")
-        assert im.size == (300 * scale, 300 * scale)
-        left, top, right, bottom = im.split()[3].getbbox()  # the logo: 112dp, centred like .boot-logo
-        assert abs((right - left) - 112 * scale) <= 2 * scale and abs(left - 94 * scale) <= 2 * scale
-    night = (res / "values-night/colors.xml").read_text()
-    assert "#070B12" in night  # the site's dark --ground

@@ -1,13 +1,14 @@
 name: Android app
 
-# Builds the Play Store app (android/). Every pull request that touches android/ checks it still builds;
+# Builds the Play Store app (android/): a Kotlin app that carries the website's app screen inside it.
+# Pull requests that touch the app or the screens it packs check it still builds and its tests pass;
 # run it by hand (Actions -> Android app -> Run workflow) to get a signed .aab to upload to Play Console.
 on:
   pull_request:
-    paths: ["android/**", ".github/workflows/android.yml"]
+    paths: ["android/**", "gridglass/static/**", "gridglass/templates/app.html", ".github/workflows/android.yml"]
   push:
     branches: [main]
-    paths: ["android/**", ".github/workflows/android.yml"]
+    paths: ["android/**", "gridglass/static/**", "gridglass/templates/app.html", ".github/workflows/android.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -30,6 +31,16 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Pack the app screens into the app
+        working-directory: .
+        run: |
+          pip install -e .
+          python android/bundle_web.py
 
       - name: Use the upload key (manual runs only)
         if: github.event_name == 'workflow_dispatch'
@@ -46,11 +57,9 @@ jobs:
             echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/upload-key.jks"
             echo "ANDROID_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
           } >> "$GITHUB_ENV"
-          echo "Upload key fingerprint (for ANDROID_CERT_SHA256):"
-          keytool -list -v -keystore "$RUNNER_TEMP/upload-key.jks" -storepass "$KEYSTORE_PASSWORD" | grep "SHA256:"
 
-      - name: Build
-        run: ./gradlew --no-daemon bundleRelease
+      - name: Test and build
+        run: ./gradlew --no-daemon testReleaseUnitTest bundleRelease
 
       - name: Keep the signed bundle
         if: github.event_name == 'workflow_dispatch'
