@@ -4,6 +4,7 @@ import {
 } from './tools.js';
 import { hrefFor, searchTools } from './search.js';
 import { initRating, noteSuccess, openRating } from './rate.js';
+import { native, nativeReady, nativeTheme, receiveFiles, saveOnPhone, shareFromPhone } from './native.js';
 import { DEFAULT_OPTIONS, MAX_CATEGORIES, PALETTES, arrange, chartData, chartSVG, labelParts, saveChart, themeColors } from './chart.js';
 
 const API = '/api/v1';
@@ -132,6 +133,7 @@ function setTheme(theme, save = true) {
     themeTimer = setTimeout(() => document.documentElement.classList.remove('theming'), 420);
   }
   document.documentElement.dataset.theme = theme;
+  nativeTheme(theme);
   if (save) try { localStorage.setItem('gg.theme', theme); } catch { /* private mode */ }
   $('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#070B12' : '#EEF3F6');
   document.querySelectorAll('[data-action="theme"]').forEach((b) =>
@@ -164,6 +166,8 @@ function remember(file) {
 async function boot() {
   setTheme(document.documentElement.dataset.theme, false);
   initRating({ api, toast });
+  window.ggToast = toast;
+  receiveFiles(openFromDevice); // Android app: files shared to Gridglass
   document.addEventListener('click', (e) => {
     if (e.target.closest('[data-action="theme"]')) {
       setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
@@ -177,7 +181,7 @@ async function boot() {
     try { remember((await api(`/files/${saved}`)).file); } catch { remember(null); }
   }
   window.addEventListener('hashchange', navigate);
-  try { await route(); } finally { hideBootScreen(); }
+  try { await route(); } finally { hideBootScreen(); nativeReady(); }
   // Installed on a computer: "Open with Gridglass" on a CSV or spreadsheet file lands here.
   if ('launchQueue' in window) {
     window.launchQueue.setConsumer(async ({ files }) => {
@@ -185,7 +189,8 @@ async function boot() {
       try { await openFromDevice(await files[0].getFile()); } catch (err) { toast(err.message, 'error'); }
     });
   }
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  // The Android app already has everything on the phone; a service worker there would only serve stale copies.
+  if ('serviceWorker' in navigator && !native) navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 
 /** The Android app's loading screen (app.html): fade it once the first screen is drawn and its fonts are in. */
@@ -2101,7 +2106,7 @@ function wireChart() {
       const stem = (state.chart.title || state.file.filename.replace(/\.[^.]+$/, '')).replace(/[\\/:*?"<>|]+/g, '-');
       await withBusy(b, async () => {
         const { blob, name } = await saveChart(svg, `${stem}-${state.chart.type}-chart`, b.dataset.chartSave);
-        saveBlob(blob, name);
+        await saveBlob(blob, name);
       });
     }
   });
@@ -2525,7 +2530,7 @@ function renderDone() {
     <section class="card glass">
       ${downloadFields('Download as', { pages: pagesColumn() })}
       <button class="btn btn-primary btn-lg btn-block" type="button" data-action="download">${ui('download')} Download file</button>
-      ${navigator.share ? `<button class="btn btn-secondary btn-block" type="button" data-action="share">${ui('share')} Share</button>` : ''}
+      ${navigator.share || native ? `<button class="btn btn-secondary btn-block" type="button" data-action="share">${ui('share')} Share</button>` : ''}
     </section>
     <section class="next">
       <h2>Keep working on this file</h2>
@@ -2648,7 +2653,12 @@ async function withBusy(btn, fn) {
   }
 }
 
-function saveBlob(blob, name) {
+async function saveBlob(blob, name) {
+  if (native) { // Android app: Downloads/Gridglass (or a place the person picks on older phones)
+    const { ok, message } = await saveOnPhone(blob, name);
+    if (message) toast(message, ok ? undefined : 'error');
+    return ok;
+  }
   const url = URL.createObjectURL(blob);
   const a = Object.assign(document.createElement('a'), { href: url, download: name });
   document.body.append(a);
@@ -2656,19 +2666,24 @@ function saveBlob(blob, name) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
   toast(`Saved ${name}`);
+  return true;
 }
 
 function download(fmt, btn, opts = {}) {
   return withBusy(btn, async () => {
     const { blob, name } = await fetchExport(fmt, opts);
-    saveBlob(blob, name);
-    noteSuccess('download');
+    if (await saveBlob(blob, name)) noteSuccess('download');
   });
 }
 
 function share(fmt, btn, opts = {}) {
   return withBusy(btn, async () => {
     const { blob, name } = await fetchExport(fmt, opts);
+    if (native) {
+      const { ok, message } = await shareFromPhone(blob, name);
+      if (ok) noteSuccess('share'); else if (message) toast(message, 'error');
+      return;
+    }
     const file = new File([blob], name, { type: blob.type });
     if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: name }); noteSuccess('share'); }
     else toast("This browser can't share files — use Download instead.");
