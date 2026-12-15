@@ -11,7 +11,7 @@ SITE_NAME = "Gridglass"
 OPERATOR = "Mannu"
 CITY = "Delhi"
 CONTACT_EMAIL = "hello@gridglass.in"
-UPDATED = "1 December 2026"  # privacy policy and terms
+UPDATED = "15 December 2026"  # privacy policy and terms
 
 CATEGORIES = {
     "query": "Query",

@@ -17,7 +17,7 @@ android {
         targetSdk 36
         // CI passes ANDROID_VERSION_CODE (the workflow run number), so every upload to Play is higher.
         versionCode Integer.parseInt(System.getenv("ANDROID_VERSION_CODE") ?: "1")
-        versionName '2.0.0'
+        versionName '2.1.0'
     }
 
     // The upload key comes from GitHub secrets (see android/README.md); it is never committed.
