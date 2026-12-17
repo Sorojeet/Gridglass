@@ -19,7 +19,7 @@
   --accent-glass: rgba(15, 118, 110, 0.92); --accent-ring: rgba(15, 118, 110, 0.35);
   --glass: rgba(255, 255, 255, 0.55); --glass-strong: rgba(255, 255, 255, 0.78);
   --glass-border: rgba(255, 255, 255, 0.8); --hl: rgba(255, 255, 255, 0.95); --sheen: rgba(255, 255, 255, 0.5); --grain: 0.35;
-  --shadow: rgba(15, 23, 42, 0.08); --track: rgba(255, 255, 255, 0.4); --seg-on: rgba(255, 255, 255, 0.95);
+  --shadow: rgba(15, 23, 42, 0.08); --shadow-lift: rgba(15, 23, 42, 0.16); --glow: rgba(15, 118, 110, 0.32); --track: rgba(255, 255, 255, 0.4); --seg-on: rgba(255, 255, 255, 0.95);
   --line: rgba(15, 23, 42, 0.08); --thead: rgba(255, 255, 255, 0.6); --bar: rgba(255, 255, 255, 0.55);
   --solid: rgba(11, 18, 32, 0.88); --on-solid: #FFFFFF; --menu: #FFFFFF;
   --chip-clean: #E6F4F1; --ink-clean: #0F766E; --chip-shape: #E8EEFC; --ink-shape: #1D4ED8;
@@ -41,7 +41,7 @@
   --accent-glass: rgba(13, 148, 136, 0.85); --accent-ring: rgba(94, 234, 212, 0.4);
   --glass: rgba(24, 32, 46, 0.55); --glass-strong: rgba(24, 32, 46, 0.8);
   --glass-border: rgba(255, 255, 255, 0.12); --hl: rgba(255, 255, 255, 0.14); --sheen: rgba(255, 255, 255, 0.05); --grain: 0.5;
-  --shadow: rgba(0, 0, 0, 0.45); --track: rgba(255, 255, 255, 0.06); --seg-on: rgba(255, 255, 255, 0.16);
+  --shadow: rgba(0, 0, 0, 0.45); --shadow-lift: rgba(0, 0, 0, 0.6); --glow: rgba(45, 212, 191, 0.38); --track: rgba(255, 255, 255, 0.06); --seg-on: rgba(255, 255, 255, 0.16);
   --line: rgba(255, 255, 255, 0.08); --thead: rgba(255, 255, 255, 0.06); --bar: rgba(12, 18, 28, 0.62);
   --solid: rgba(238, 242, 247, 0.92); --on-solid: #0B1220; --menu: #151C29;
   --chip-clean: rgba(45, 212, 191, 0.16); --ink-clean: #5EEAD4; --chip-shape: rgba(96, 165, 250, 0.18); --ink-shape: #93C5FD;
@@ -846,3 +846,43 @@ body.booting { overflow: hidden; }
 @keyframes boot-out { to { opacity: 0; visibility: hidden; } }
 @keyframes boot-bar { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 @media (prefers-reduced-motion: reduce) { .boot-bar i { animation: none; width: 100%; opacity: 0.5; } }
+
+/* ----------------------------------------------------------------- shadows and glow
+   Soft layered shadows give surfaces depth; a coloured glow answers hover, press and focus. Touch screens
+   (and the Android app) have no hover, so press and keyboard focus glow too. Glows go under higher contrast. */
+.btn-secondary, .chip, .topbar .glass { box-shadow: inset 0 1px 0 var(--hl), 0 1px 2px var(--shadow), 0 6px 16px -8px var(--shadow-lift); }
+.chip[aria-pressed="true"] { box-shadow: 0 6px 16px -6px var(--shadow-lift); }
+.btn-primary { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 2px 4px var(--shadow), 0 10px 26px -6px var(--glow); }
+.btn-primary:not(:disabled):hover, .btn-primary:not(:disabled):focus-visible { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 2px 4px var(--shadow), 0 14px 34px -6px var(--glow), 0 0 22px var(--glow); }
+.btn-primary:not(:disabled):active { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 0 0 4px var(--accent-ring), 0 0 28px var(--glow); }
+.btn-secondary:not(:disabled):active, .chip:active { box-shadow: inset 0 1px 0 var(--hl), 0 0 0 3px var(--accent-ring), 0 0 18px var(--glow); }
+.logo { filter: drop-shadow(0 4px 10px var(--glow)); }
+.search:focus-within, .input:focus { box-shadow: 0 0 0 3px var(--accent-ring), 0 0 26px var(--glow); }
+
+:root { --glow-mix: 40%; }
+:root[data-theme="dark"] { --glow-mix: 58%; }
+.tool-card { --card-glow: var(--glow); }
+@supports (color: color-mix(in srgb, red 50%, transparent)) {
+  .card-clean { --card-glow: color-mix(in srgb, var(--ink-clean) var(--glow-mix), transparent); }
+  .card-shape { --card-glow: color-mix(in srgb, var(--ink-shape) var(--glow-mix), transparent); }
+  .card-summarize { --card-glow: color-mix(in srgb, var(--ink-summarize) var(--glow-mix), transparent); }
+  .card-convert { --card-glow: color-mix(in srgb, var(--ink-convert) calc(var(--glow-mix) - 6%), transparent); }
+  .card-combine { --card-glow: color-mix(in srgb, var(--ink-combine) var(--glow-mix), transparent); }
+  .card-query { --card-glow: color-mix(in srgb, var(--ink-query) var(--glow-mix), transparent); }
+}
+.tool-card .tool-icon { box-shadow: 0 4px 12px -4px var(--card-glow); }
+@media (hover: hover) {
+  .tool-card:hover { box-shadow: inset 0 1px 0 var(--hl), 0 2px 4px var(--shadow), 0 22px 40px -12px var(--shadow-lift), 0 12px 32px -8px var(--card-glow); }
+  .tool-card:hover .tool-icon { box-shadow: 0 6px 18px -4px var(--card-glow); }
+}
+/* after hover, so a press still glows on a computer */
+.tool-card:focus-visible, .tool-card:active {
+  box-shadow: inset 0 1px 0 var(--hl), 0 0 0 1px var(--card-glow), 0 16px 36px -10px var(--card-glow), 0 0 28px var(--card-glow);
+}
+
+@media (prefers-contrast: more), (forced-colors: active) {
+  .logo { filter: none; }
+  .tool-card .tool-icon, .tool-card:hover .tool-icon { box-shadow: none; }
+  .btn-primary, .btn-primary:not(:disabled):hover, .btn-primary:not(:disabled):active { box-shadow: 0 2px 4px var(--shadow); }
+  .search:focus-within, .input:focus { box-shadow: 0 0 0 3px var(--accent-ring); }
+}
