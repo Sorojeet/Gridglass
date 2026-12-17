@@ -15,6 +15,16 @@ How it fits together:
   saving to Downloads/Gridglass, the share sheet, files shared *to* Gridglass, the theme for the status
   bar, and Google Play's rating card.
 - Android's splash screen stays until the page says its first screen is drawn.
+- **Tools on the phone (2.1):** CSV/TSV files are read and processed on the phone by a JavaScript copy of
+  the server's engine (`gridglass/static/js/local/`): reading (separator, header row, types), the common
+  tools (remove duplicates, trim, change case, remove blank rows, filter, sort, view data, keep rows,
+  choose/remove/rename columns), previews, column stats, filter values and CSV/JSON/XLSX downloads. It
+  answers the same requests with the same answers as `gridglass/api.py` (`local/shim.js`), so the screens
+  are unchanged. Anything else (another tool, Check data, PDF, splitting, Excel input) moves the file to
+  the server once, with its header row and steps; the app keeps using the same id for it. Files on the
+  phone are kept in IndexedDB and expire after the same hour as uploads. The engine was checked against
+  the server on thousands of generated files (`tests/e2e/test_local.py`, and the whole browser suite runs
+  with `GG_ENGINE=local`).
 
 The launcher entry is still called `LauncherActivity`, as in the earlier web-wrapper versions (1.0.x),
 so home-screen icons keep working after the update.

@@ -5,6 +5,7 @@ import {
 import { hrefFor, searchTools } from './search.js';
 import { initRating, noteSuccess, openRating } from './rate.js';
 import { native, nativeReady, nativeTheme, receiveFiles, saveOnPhone, shareFromPhone } from './native.js';
+import { LocalError, enableLocal, openOnPhone, restoreIds, routeApi, routeExport } from './local/shim.js';
 import { DEFAULT_OPTIONS, MAX_CATEGORIES, PALETTES, arrange, chartData, chartSVG, labelParts, saveChart, themeColors } from './chart.js';
 
 const API = '/api/v1';
@@ -91,7 +92,18 @@ class ApiError extends Error {
   }
 }
 
+/** A phone-engine error (local/shim.js) as the ApiError the screens expect. */
+function asApiError(err) {
+  return err instanceof LocalError ? new ApiError(err.info, err.status) : err;
+}
+
 async function api(path, { method = 'GET', body } = {}) {
+  // In the Android app, CSV files and the common tools are handled on the phone (local/shim.js);
+  // anything else, or any other file, goes to the server exactly as before.
+  let routed;
+  try { routed = await routeApi(path, method, body); } catch (err) { throw asApiError(err); }
+  if ('data' in routed) return routed.data;
+  ({ path, body } = routed);
   let res;
   try {
     res = await fetch(API + path, {
@@ -105,10 +117,13 @@ async function api(path, { method = 'GET', body } = {}) {
   if (res.status === 204) return null;
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new ApiError(data?.error, res.status);
-  return data;
+  return restoreIds(data);
 }
 
-function uploadFile(file, onProgress) {
+async function uploadFile(file, onProgress) {
+  let here;
+  try { here = await openOnPhone(file); } catch (err) { throw asApiError(err); }
+  if (here) { onProgress?.(1); return here.data; } // read on the phone: nothing to upload
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     const form = new FormData();
@@ -165,6 +180,10 @@ function remember(file) {
 
 async function boot() {
   setTheme(document.documentElement.dataset.theme, false);
+  // The phone engine: on in the Android app; on the website only when switched on for testing.
+  let localFlag = false;
+  try { localFlag = localStorage.getItem('gg.engine') === 'local'; } catch { /* ignore */ }
+  if (native || localFlag) enableLocal(API);
   initRating({ api, toast });
   window.ggToast = toast;
   receiveFiles(openFromDevice); // Android app: files shared to Gridglass
@@ -2347,7 +2366,7 @@ async function showPreview(steps, step, hint = null) {
     const check = paged ? api(`/files/${state.file.id}/preview?limit=1`, { method: 'POST', body: { steps } }) : null;
     const [{ preview, matched }] = await Promise.all([
       api(`/files/${state.file.id}/preview?limit=${previewRows()}&offset=${offset}`, { method: 'POST', body: { steps: shown } }), check]);
-    if (seq !== previewSeq) return;
+    if (seq !== previewSeq || !box.isConnected) return; // a newer preview, or the screen was left (Apply pressed)
     if (state.browse.all && preview.total_rows > config.browse_max_rows) { // grew past the limit: back to quick view
       state.browse = { all: false, page: 0 };
       showPreview(steps, step, hint);
@@ -2382,7 +2401,7 @@ async function showPreview(steps, step, hint = null) {
     const btn = $('#apply');
     if (btn) btn.disabled = Boolean(hint);
   } catch (err) {
-    if (seq !== previewSeq) return;
+    if (seq !== previewSeq || !box.isConnected) return;
     box.classList.remove('loading');
     box.classList.add('error');
     badge.textContent = '';
@@ -2636,7 +2655,10 @@ async function fetchExport(fmt, opts = {}) {
     if (Array.isArray(v)) v.forEach((x) => qs.append(k, x));
     else if (v !== '' && v !== undefined && v !== null) qs.set(k, v);
   }
-  const res = await fetch(`${API}/files/${state.file.id}/${path}?${qs}`).catch(() => null);
+  let routed;
+  try { routed = await routeExport(state.file.id, path, qs); } catch (err) { throw asApiError(err); }
+  if (routed.blob) return { blob: routed.blob, name: routed.name }; // made on the phone
+  const res = await fetch(routed.url).catch(() => null);
   if (!res) throw new ApiError({ message: "Can't reach Gridglass. Check your connection." }, 0);
   if (!res.ok) throw new ApiError((await res.json().catch(() => null))?.error, res.status);
   const cd = res.headers.get('Content-Disposition') || '';

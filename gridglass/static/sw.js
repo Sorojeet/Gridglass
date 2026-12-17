@@ -1,6 +1,6 @@
 // Offline shell: the app loads instantly and works as an installed app. Data (/api) always comes from the network.
-const CACHE = 'gridglass-v42';
-const SHELL = ['/', '/static/css/app.css', '/static/js/app.js', '/static/js/tools.js', '/static/js/theme.js', '/static/js/chart.js', '/static/js/search.js', '/static/js/rate.js', '/static/js/native.js',
+const CACHE = 'gridglass-v43';
+const SHELL = ['/', '/static/css/app.css', '/static/js/app.js', '/static/js/tools.js', '/static/js/theme.js', '/static/js/chart.js', '/static/js/search.js', '/static/js/rate.js', '/static/js/native.js', '/static/js/local/text.js', '/static/js/local/sniff.js', '/static/js/local/csv.js', '/static/js/local/types.js', '/static/js/local/ingest.js', '/static/js/local/table.js', '/static/js/local/steps.js', '/static/js/local/engine.js', '/static/js/local/xlsx.js', '/static/js/local/shim.js',
   '/static/icon.svg', '/static/manifest.webmanifest', '/static/fonts/manrope-latin-wght-normal.woff2'];
 
 self.addEventListener('install', (e) => {

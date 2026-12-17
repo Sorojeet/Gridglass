@@ -80,6 +80,8 @@ def _context(browser, device="iPhone 14", **kw):
     opts = {**p.devices[device], "accept_downloads": True, "color_scheme": "light", **kw}
     ctx = b.new_context(**opts)
     ctx.route(lambda url: any(h in url for h in EXTERNAL), lambda route: route.abort())
+    if os.environ.get("GG_ENGINE") == "local":  # run every flow with the phone engine on (as in the Android app)
+        ctx.add_init_script("try { localStorage.setItem('gg.engine', 'local'); } catch (e) {}")
     return ctx
 
 

@@ -1,6 +1,8 @@
 """Gridglass end to end, the way people use it: on a phone, tapping through real screens against a real server."""
 from __future__ import annotations
 
+import os
+
 import json
 import re
 import zipfile
@@ -20,6 +22,14 @@ SAMPLE_ROWS = 45  # the built-in sample: 40 orders + 5 exact duplicates
 
 
 # ----------------------------------------------------------------------------- helpers
+
+# With the phone engine on (GG_ENGINE=local): true once no file is kept on the phone (IndexedDB).
+LOCAL_FILES_GONE = """() => new Promise((done) => {
+  const req = indexedDB.open('gridglass-local', 1);
+  req.onupgradeneeded = () => req.result.createObjectStore('files', { keyPath: 'id' });
+  req.onsuccess = () => { const c = req.result.transaction('files').objectStore('files').count(); c.onsuccess = () => done(c.result === 0); };
+  req.onerror = () => done(false);
+})"""
 
 def download(page, fmt: str) -> Path:
     page.select_option("#fmt", fmt)
@@ -608,6 +618,7 @@ def test_file_survives_reload_and_start_over_deletes_it(phone):
     assert page.request.get(f"{phone.base}/api/v1/files/{file_id}").status == 404
 
 
+@pytest.mark.skipif(os.environ.get("GG_ENGINE") == "local", reason="deletes the file on the server; see test_local.py")
 def test_expired_file_sends_you_back_to_upload(phone):
     page = phone.upload_sample("trim")
     file_id = page.evaluate("sessionStorage.getItem('gg.file')")
@@ -1289,9 +1300,14 @@ def test_leaving_a_recipe_deletes_its_unused_files(phone, tmp_path):
     (tmp_path / "towns.csv").write_text("Town,Zone\nPune,W\n")
     page.set_input_files("#slot-0", str(tmp_path / "towns.csv"))
     expect(page.locator(".recipe-slot.done")).to_have_count(1)
-    with page.expect_response(lambda r: r.request.method == "DELETE" and "/api/v1/files/" in r.url) as gone:
+    if os.environ.get("GG_ENGINE") == "local":  # the merge file was read on the phone: it's deleted there
         page.click('a[aria-label="Back"]')
-    assert gone.value.ok and page.request.get(gone.value.url).status == 404   # the merge file is gone
+        expect(page.locator(".recipe-slot")).to_have_count(0)
+        page.wait_for_function(LOCAL_FILES_GONE)
+    else:
+        with page.expect_response(lambda r: r.request.method == "DELETE" and "/api/v1/files/" in r.url) as gone:
+            page.click('a[aria-label="Back"]')
+        assert gone.value.ok and page.request.get(gone.value.url).status == 404   # the merge file is gone
     expect(page.locator("#toast")).not_to_be_visible()
 
 
@@ -1581,7 +1597,8 @@ def test_pivot_filter_and_percentage_labels(phone):
     expect(page.locator("#chart svg")).to_contain_text("%")
     apply(page)
     step = page.evaluate("""async () => {
-        const id = sessionStorage.getItem('gg.file');
+        let id = sessionStorage.getItem('gg.file');
+        id = JSON.parse(localStorage.getItem('gg.local.alias') || '{}')[id] || id;  // moved from the phone engine
         return (await (await fetch(`/api/v1/files/${id}`)).json()).file.steps[0];
     }""")
     assert step["filters"] == [{"column": "City", "operator": "equals", "value": "Pune", "case_sensitive": False}]
@@ -1883,16 +1900,23 @@ def test_create_a_table_with_columns_from_a_file(phone, tmp_path):
     page = phone.open("/#/tool/create")
     src = tmp_path / "Customer list.csv"
     src.write_text("Name,Phone,Joined,Spent\nAsha,98765432101,2026-01-05,1200.50\nRavi,91234567890,2026-02-11,80\n")
-    with page.expect_response(lambda r: r.request.method == "POST" and "/files" in r.url):
+    if os.environ.get("GG_ENGINE") == "local":  # read on the phone: no upload
         page.set_input_files("#nt-file", str(src))
+    else:
+        with page.expect_response(lambda r: r.request.method == "POST" and "/files" in r.url):
+            page.set_input_files("#nt-file", str(src))
     expect(page.locator("#toast")).to_contain_text("Took 4 columns from Customer list.csv")
     expect(page.locator("[data-col-name]")).to_have_count(4)
     assert [page.input_value(f'[data-col-name="{i}"]') for i in range(4)] == ["Name", "Phone", "Joined", "Spent"]
     assert [page.input_value(f'[data-col-type="{i}"]') for i in range(4)] == ["text", "text", "date", "number"]  # 11-digit phone stays text
     expect(page.locator("#nt-name")).to_have_value("Customer list")
     expect(page.locator("#nt-sheet-field")).to_be_hidden()                 # a CSV has no sheets
-    with page.expect_request(lambda r: r.method == "DELETE"):              # the upload was only for its header row
+    if os.environ.get("GG_ENGINE") == "local":
         page.click("#nt-next")
+        page.wait_for_function(LOCAL_FILES_GONE)                           # read only for its header row
+    else:
+        with page.expect_request(lambda r: r.method == "DELETE"):          # the upload was only for its header row
+            page.click("#nt-next")
     expect(page.locator("#nr-form label")).to_have_text(["Name", "Phone", "Joined", "Spent"])
     expect(page.locator("#nr-2")).to_have_attribute("type", "date")
     page.fill("#nr-0", "Meena")
