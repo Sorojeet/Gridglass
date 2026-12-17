@@ -552,7 +552,7 @@ function fillGrid() {
   const grid = $('#grid');
   grid.classList.toggle('ranked', !!q);
   grid.innerHTML = list.length ? list.map((r, i) => `
-    <a class="tool-card glass${clear && i === 0 ? ' best' : ''}" href="${q ? hrefFor(r) : `#/tool/${r.tool.op}`}">
+    <a class="tool-card glass card-${r.tool.cat}${clear && i === 0 ? ' best' : ''}" href="${q ? hrefFor(r) : `#/tool/${r.tool.op}`}">
       ${clear && i === 0 ? '<span class="best-badge">Best match</span>' : ''}
       <span class="tool-icon cat-${r.tool.cat}">${icon(r.tool.icon)}</span>
       <span class="tool-name">${r.tool.label}</span>
