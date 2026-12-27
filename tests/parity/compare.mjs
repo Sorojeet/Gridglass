@@ -7,7 +7,7 @@ import { fileURLToPath } from 'url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const lib = path.join(here, '../../gridglass/static/js/local');
 const { ingestText, topRows, localFormat, IngestError, Unsupported } = await import(`${lib}/ingest.js`);
-const { normalize, build, StepError } = await import(`${lib}/steps.js`);
+const { normalize, build, matchedRows, StepError } = await import(`${lib}/steps.js`);
 const { preview, profile, distinctValues, exportTable } = await import(`${lib}/engine.js`);
 const { cell } = await import(`${lib}/table.js`);
 
@@ -15,7 +15,7 @@ const folder = process.argv[2];
 const ref = JSON.parse(fs.readFileSync(path.join(folder, 'reference.json'), 'utf8'));
 fs.mkdirSync(path.join(folder, 'xlsx'), { recursive: true });
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null, (k, v) => (typeof v === 'bigint' ? Number(v) : v)));
-const report = { same: 0, server: 0, diffs: [] };
+const report = { same: 0, server: 0, diffs: [], why: {} };
 
 function differ(cid, what, a, b) {
   const x = JSON.stringify(plain(a)); const y = JSON.stringify(plain(b));
@@ -23,6 +23,22 @@ function differ(cid, what, a, b) {
   let i = 0; while (i < x.length && x[i] === y[i]) i += 1;
   report.diffs.push({ case: cid, what, server: x.slice(Math.max(0, i - 60), i + 100), phone: y.slice(Math.max(0, i - 60), i + 100) });
   return true;
+}
+
+// Another generated file, by the id reference.py gave it (Merge and Stack), read as the phone reads it.
+const tables = new Map();
+function resolve(id) {
+  const cid = id.slice(-5);
+  if (!tables.has(cid)) {
+    try {
+      const ext = JSON.parse(fs.readFileSync(path.join(folder, `${cid}.json`), 'utf8')).ext;
+      tables.set(cid, ingestText(new Uint8Array(fs.readFileSync(path.join(folder, `${cid}.bin`))), localFormat(`data.${ext}`)).table);
+    } catch (e) {
+      if (e instanceof Unsupported) throw e;
+      tables.set(cid, null);
+    }
+  }
+  return tables.get(cid);
 }
 
 for (const [cid, want] of Object.entries(ref)) {
@@ -46,22 +62,24 @@ for (const [cid, want] of Object.entries(ref)) {
   const got = {};
   try {
     const steps = want.steps.map(normalize);
-    const r = build(table, steps);
+    const r = build(table, steps, resolve);
     Object.assign(got, { normalized: steps, preview: preview(r, 100000), page: preview(r, 7, 3), profile: profile(r) });
     if (want.values_col !== undefined) got.values = distinctValues(r, want.values_col, null, 5);
+    if (steps[steps.length - 1].op === 'update_rows') got.matched = matchedRows(table, steps, resolve);
+    const decimals = steps.some((s) => s.op === 'pivot') ? 2 : null;
     for (const f of ['csv', 'json', 'xlsx']) {
-      const { blob } = await exportTable(r, f);
+      const { blob } = await exportTable(r, f, { decimals });
       const buf = Buffer.from(await blob.arrayBuffer());
       if (f === 'xlsx') fs.writeFileSync(path.join(folder, 'xlsx', `${cid}.xlsx`), buf);
       else got[f] = new TextDecoder('utf-8', { ignoreBOM: true }).decode(buf);
     }
   } catch (e) {
-    if (e instanceof Unsupported) { report.server += 1; continue; }
+    if (e instanceof Unsupported) { report.server += 1; report.why[e.message] = (report.why[e.message] || 0) + 1; continue; }
     if (e instanceof StepError) got.error = { code: e.code, message: e.message, ...e.details };
     else got.crash = String(e.stack).slice(0, 200);
   }
   if (want.crash) { report.same += 1; continue; }
-  const keys = ['normalized', 'preview', 'page', 'profile', 'values', 'csv', 'json', 'error', 'crash'];
+  const keys = ['normalized', 'preview', 'page', 'profile', 'values', 'matched', 'csv', 'json', 'error', 'crash'];
   if (!keys.some((k) => differ(cid, k, want[k], got[k]))) report.same += 1;
 }
 fs.writeFileSync(path.join(folder, 'report.json'), JSON.stringify(report, null, 1));

@@ -36,13 +36,15 @@ function excelDay(x) {
   return serial > 59 ? serial + 1 : serial;
 }
 
-function cellXml(ref, v, type) {
+// Styles: 2 plain, 3 date, 4 date and time, 5 decimals with a fixed number of places (after a pivot table).
+function cellXml(ref, v, type, fixed) {
+  const plain = type === 'decimal' && fixed ? 5 : 2;
   if (v === null || v === undefined || v === '') {
-    return `<c r="${ref}" s="${type === 'date' ? 3 : type === 'datetime' ? 4 : 2}"/>`;
+    return `<c r="${ref}" s="${type === 'date' ? 3 : type === 'datetime' ? 4 : plain}"/>`;
   }
   switch (type) {
     case 'integer': case 'decimal':
-      return Number.isFinite(v) ? `<c r="${ref}" s="2"><v>${num(v)}</v></c>` : `<c r="${ref}" s="2"/>`;
+      return Number.isFinite(v) ? `<c r="${ref}" s="${plain}"><v>${num(v)}</v></c>` : `<c r="${ref}" s="${plain}"/>`;
     case 'boolean':
       return `<c r="${ref}" s="2" t="b"><v>${v ? 1 : 0}</v></c>`;
     case 'date':
@@ -79,7 +81,7 @@ function tableOk(t) {
   return t.names.every((n) => { const k = n.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
 }
 
-function sheetXml(t, rows) {
+function sheetXml(t, rows, fixed) {
   const ncol = t.names.length;
   const last = `${colName(ncol - 1)}${rows.length + 1}`;
   const widths = t.names.map((n) => widthOf(n) + 2); // room for the filter button
@@ -90,7 +92,7 @@ function sheetXml(t, rows) {
     const cells = new Array(ncol);
     for (let c = 0; c < ncol; c += 1) {
       const v = t.columns[c][r];
-      cells[c] = cellXml(`${colName(c)}${rn}`, v, t.types[c]);
+      cells[c] = cellXml(`${colName(c)}${rn}`, v, t.types[c], fixed);
       if (i < 2000) widths[c] = Math.max(widths[c], widthOf(shown(v, t.types[c])));
     }
     lines.push(`<row r="${rn}" spans="1:${ncol}">${cells.join('')}</row>`);
@@ -103,28 +105,31 @@ function sheetXml(t, rows) {
     + `${tableOk(t) ? '<tableParts count="1"><tablePart r:id="rId1"/></tableParts>' : ''}</worksheet>`;
 }
 
-function tableXml(t, rows) {
+function tableXml(t, rows, fixed) {
   const ref = `A1:${colName(t.names.length - 1)}${Math.max(rows.length + 1, 2)}`;
-  const dxf = (type) => (type === 'date' ? 1 : type === 'datetime' ? 2 : 0);
+  const dxf = (type) => (type === 'date' ? 1 : type === 'datetime' ? 2 : type === 'decimal' && fixed ? 3 : 0);
   return `${XML}<table xmlns="${NS}" id="1" name="Frame0" displayName="Frame0" ref="${ref}" totalsRowShown="0">`
     + `<autoFilter ref="${ref}"/><tableColumns count="${t.names.length}">`
     + t.names.map((n, c) => `<tableColumn id="${c + 1}" name="${attr(n)}" dataDxfId="${dxf(t.types[c])}"/>`).join('')
     + '</tableColumns><tableStyleInfo name="TableStyleMedium9" showFirstColumn="0" showLastColumn="0" showRowStripes="1" showColumnStripes="0"/></table>';
 }
 
-const STYLES = `${XML}<styleSheet xmlns="${NS}"><numFmts count="2"><numFmt numFmtId="164" formatCode="yyyy-mm-dd;@"/>`
-  + '<numFmt numFmtId="165" formatCode="yyyy-mm-dd hh:mm:ss"/></numFmts><fonts count="2"><font><sz val="11"/><color theme="1"/>'
+const styles = (fixedFmt) => `${XML}<styleSheet xmlns="${NS}"><numFmts count="3"><numFmt numFmtId="164" formatCode="yyyy-mm-dd;@"/>`
+  + `<numFmt numFmtId="165" formatCode="yyyy-mm-dd hh:mm:ss"/><numFmt numFmtId="166" formatCode="${fixedFmt}"/></numFmts>`
+  + '<fonts count="2"><font><sz val="11"/><color theme="1"/>'
   + '<name val="Calibri"/><family val="2"/><scheme val="minor"/></font><font><b/><sz val="11"/><color theme="1"/><name val="Calibri"/>'
   + '<family val="2"/><scheme val="minor"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill>'
   + '<fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/>'
-  + '</border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="5">'
+  + '</border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6">'
   + '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
   + '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf>'
   + '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment vertical="center"/></xf>'
   + '<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment vertical="center"/></xf>'
-  + '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles><dxfs count="3"><dxf/>'
+  + '<xf numFmtId="166" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment vertical="center"/></xf>'
+  + '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles><dxfs count="4"><dxf/>'
   + '<dxf><numFmt numFmtId="164" formatCode="yyyy-mm-dd;@"/></dxf><dxf><numFmt numFmtId="165" formatCode="yyyy-mm-dd hh:mm:ss"/></dxf>'
-  + '</dxfs><tableStyles count="0" defaultTableStyle="TableStyleMedium9" defaultPivotStyle="PivotStyleLight16"/></styleSheet>';
+  + `<dxf><numFmt numFmtId="166" formatCode="${fixedFmt}"/></dxf></dxfs>`
+  + '<tableStyles count="0" defaultTableStyle="TableStyleMedium9" defaultPivotStyle="PivotStyleLight16"/></styleSheet>';
 
 const WORKBOOK = `${XML}<workbook xmlns="${NS}" xmlns:r="${REL}"><bookViews><workbookView xWindow="240" yWindow="15" windowWidth="16095" windowHeight="9660"/></bookViews>`
   + '<sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets><calcPr calcId="124519" fullCalcOnLoad="1"/></workbook>';
@@ -140,16 +145,18 @@ const WORKBOOK_RELS = `${XML}<Relationships xmlns="${PKG}"><Relationship Id="rId
 const SHEET_RELS = `${XML}<Relationships xmlns="${PKG}"><Relationship Id="rId1" Type="${REL}/table" Target="../tables/table1.xml"/></Relationships>`;
 
 /** The .xlsx bytes for these rows of the table. */
-export async function writeXlsx(t, rows) {
+export async function writeXlsx(t, rows, decimals = null) {
   const table = tableOk(t);
+  const fixed = decimals !== null;
+  const fixedFmt = decimals ? `0.${'0'.repeat(decimals)}` : '0';
   return zip([
     ['[Content_Types].xml', CONTENT_TYPES],
     ['_rels/.rels', ROOT_RELS],
     ['xl/workbook.xml', WORKBOOK],
     ['xl/_rels/workbook.xml.rels', WORKBOOK_RELS],
-    ['xl/styles.xml', STYLES],
-    ['xl/worksheets/sheet1.xml', sheetXml(t, rows)],
-    ...(table ? [['xl/worksheets/_rels/sheet1.xml.rels', SHEET_RELS], ['xl/tables/table1.xml', tableXml(t, rows)]] : []),
+    ['xl/styles.xml', styles(fixedFmt)],
+    ['xl/worksheets/sheet1.xml', sheetXml(t, rows, fixed)],
+    ...(table ? [['xl/worksheets/_rels/sheet1.xml.rels', SHEET_RELS], ['xl/tables/table1.xml', tableXml(t, rows, fixed)]] : []),
   ].map(([name, text]) => [name, name === '[Content_Types].xml' && !table ? text.replace(/<Override PartName="\/xl\/tables\/table1.xml"[^>]*\/>/, '') : text]));
 }
 

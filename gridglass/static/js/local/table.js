@@ -61,10 +61,29 @@ export function floatText(x) {
   return `${sign}0.${'0'.repeat(-exp - 1)}${digits}`;
 }
 
-/** Fixed decimals for write_csv(float_precision=n), as Rust's {:.n} (round half to even on the exact binary value). */
+/** Python f"{x:.{n}f}" / Rust {:.n}: the exact binary value rounded half to even. */
+export function fixedExact(x, n) {
+  const neg = x < 0 || Object.is(x, -0);
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, Math.abs(x));
+  const hi = view.getUint32(0); const lo = view.getUint32(4);
+  const bits = (hi >>> 20) & 0x7ff;
+  let m = (BigInt(hi & 0xfffff) << 32n) | BigInt(lo);
+  let e;
+  if (bits === 0) e = -1074; else { m |= 1n << 52n; e = bits - 1075; }
+  let num = m * 10n ** BigInt(n); let den = 1n;
+  if (e >= 0) num <<= BigInt(e); else den <<= BigInt(-e);
+  let whole = num / den;
+  const r = num - whole * den;
+  if (2n * r > den || (2n * r === den && (whole & 1n))) whole += 1n;
+  const s = whole.toString().padStart(n + 1, '0');
+  return (neg ? '-' : '') + (n ? `${s.slice(0, -n)}.${s.slice(-n)}` : s);
+}
+
+/** Fixed decimals for write_csv(float_precision=n), as Rust's {:.n}. */
 export function fixedText(x, n) {
   if (!Number.isFinite(x)) return floatText(x);
-  return x.toFixed(n); // JavaScript also rounds the exact binary value; differs only past 1e21 (not reachable here)
+  return fixedExact(x, n);
 }
 
 /** pipeline._cell: a value for JSON (the preview grid). */

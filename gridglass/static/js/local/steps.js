@@ -1,12 +1,18 @@
-// The tools that run on the phone, each a copy of its server step (gridglass/engine/steps.py).
-// A step the phone isn't sure about (another tool, odd options) throws Unsupported and the file moves to
-// the server, so people always get the server's exact result or message.
-import { RUST_WS_CLASS, Unsupported, pyRepr, strip } from './text.js';
-import { asText, compare, key } from './table.js';
-import { DAY_US, daysFromCivil } from './types.js';
+// The tools that run on the phone, each a copy of its server step (gridglass/engine/steps.py). A step the
+// phone isn't sure about (odd options, data it can't match the server on) throws Unsupported and the file
+// moves to the server, so people always get the server's exact result or message.
+import { RUST_WS_CLASS, Unsupported, strip } from './text.js';
+import { compare, key } from './table.js';
+import {
+  ColumnError, append, blankAt, dtypesOf, matcher, need, needText, no, noClash, pick, range, rowKeys, rowsOf, take,
+  textCols, withColumn,
+} from './frame.js';
+import { addColumn, changeType, fillBlanks, replaceValues, splitColumn, updateMatched, updateRows } from './edit.js';
+import { merge, pivot, stack, unpivot } from './reshape.js';
 
 export const LOCAL_OPS = new Set(['remove_duplicates', 'trim', 'change_case', 'remove_blank_rows', 'remove_columns',
-  'keep_columns', 'rename_columns', 'filter_rows', 'sort_rows', 'select_rows', 'keep_rows']);
+  'keep_columns', 'rename_columns', 'filter_rows', 'sort_rows', 'select_rows', 'keep_rows', 'replace_values',
+  'fill_blanks', 'update_rows', 'change_type', 'split_column', 'add_column', 'merge', 'stack', 'pivot', 'unpivot']);
 
 /** A step that couldn't run on this data: the server's StepError (code step_failed). */
 export class StepError extends Error {
@@ -16,43 +22,62 @@ export class StepError extends Error {
     this.details = { step_index: stepIndex, op };
   }
 }
-class ColumnError extends Error {}
 
 const LABELS = {
   remove_duplicates: 'Remove duplicates', trim: 'Trim spaces', change_case: 'Change case', remove_blank_rows: 'Remove blank rows',
   remove_columns: 'Remove columns', keep_columns: 'Choose columns', rename_columns: 'Rename columns', filter_rows: 'Filter rows',
-  sort_rows: 'Sort rows', select_rows: 'View data', keep_rows: 'Keep top or bottom rows',
+  sort_rows: 'Sort rows', select_rows: 'View data', keep_rows: 'Keep top or bottom rows', replace_values: 'Replace values',
+  fill_blanks: 'Fill blanks', update_rows: 'Update rows', change_type: 'Change type', split_column: 'Split column',
+  add_column: 'Add column', merge: 'Merge files', stack: 'Stack files', pivot: 'Pivot table', unpivot: 'Transpose or unpivot',
 };
 
 // ------------------------------------------------------------------------------------------ validation
 // Each step comes back in the server's model_dump(mode="json") shape: every field, defaults filled in.
+// Anything pydantic would complain about (or quietly convert) goes to the server, which has the exact message.
 
-const no = (why) => { throw new Unsupported(why); };
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const col = (v) => (typeof v === 'string' && [...v].length >= 1 && [...v].length <= 255 ? v : no('column name'));
+const len = (s) => [...s].length;
+const text = (v, { min = 0, max = Infinity } = {}) => (typeof v === 'string' && len(v) >= min && len(v) <= max ? v : no('text option'));
+const col = (v) => text(v, { min: 1, max: 255 });
+const opt = (v, f) => (v === undefined || v === null ? null : f(v));
 function cols(v, { min = 1, max = 2000, nullable = false } = {}) {
   if (v === undefined || v === null) return nullable ? null : no('columns');
   if (!Array.isArray(v) || v.length < min || v.length > max) no('columns');
   return v.map(col);
 }
-const bool = (v, d) => (v === undefined ? d : typeof v === 'boolean' ? v : no('flag'));
-const oneOf = (v, options, d) => (v === undefined ? d : options.includes(v) ? v : no('option'));
-const count = (v, d) => {
-  if (v === undefined && d !== undefined) return d;
-  return Number.isInteger(v) && v >= 1 && v <= 10_000_000 ? v : no('count');
+const list = (v, f, { min = 0, max = Infinity, d = [] } = {}) => {
+  if (v === undefined) return min ? no('list') : d;
+  if (!Array.isArray(v) || v.length < min || v.length > max) no('list');
+  return v.map(f);
 };
+const bool = (v, d) => (v === undefined ? d : typeof v === 'boolean' ? v : no('flag'));
+const oneOf = (v, options, d) => (v === undefined && d !== undefined ? d : options.includes(v) ? v : no('option'));
+const int = (v, lo, hi, d) => {
+  if (v === undefined && d !== undefined) return d;
+  return Number.isInteger(v) && v >= lo && v <= hi ? v : no('whole number option');
+};
+const float = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : no('number option'));
+const scalar = (v) => (v === null || ['string', 'number', 'boolean'].includes(typeof v) ? v : no('value'));
 function fields(obj, allowed) {
   if (!isObj(obj)) no('step shape');
   for (const k of Object.keys(obj)) if (!allowed.includes(k)) no(`unknown option ${k}`);
 }
+/**
+ * A JSON object of column names. JavaScript lists keys that look like numbers ("2024") first; the app builds
+ * steps in JavaScript too, so the server gets them in this same order.
+ */
+function dict(v) {
+  if (!isObj(v) || !Object.keys(v).length) no('mapping');
+  return v;
+}
+const FILE_ID = /^[A-Za-z0-9_-]{22}$/;
+
 const OPERATORS = ['equals', 'not_equals', 'greater_than', 'greater_or_equal', 'less_than', 'less_or_equal',
   'contains', 'not_contains', 'starts_with', 'ends_with', 'is_blank', 'not_blank', 'in_list'];
-const scalar = (v) => (v === null || ['string', 'number', 'boolean'].includes(typeof v) ? v : no('value'));
 
-function condition(c) {
-  fields(c, ['column', 'operator', 'value', 'case_sensitive']);
+function condition(c, extra = []) {
+  fields(c, ['column', 'operator', 'value', 'case_sensitive', ...extra]);
   const operator = oneOf(c.operator, OPERATORS);
-  if (operator === undefined) no('operator');
   let value = c.value === undefined ? null : c.value;
   if (Array.isArray(value)) value = value.map(scalar);
   else value = scalar(value);
@@ -60,6 +85,90 @@ function condition(c) {
     if (!Array.isArray(value) || !value.length) no('in_list needs values');
   } else if (operator !== 'is_blank' && operator !== 'not_blank' && (value === null || Array.isArray(value))) no('needs a value');
   return { column: col(c.column), operator, value, case_sensitive: bool(c.case_sensitive, false) };
+}
+const conditions = (v, min = 0) => list(v, (c) => condition(c), { min, max: 20 });
+
+const DATE_PARTS = ['year', 'month', 'month_name', 'quarter', 'weekday', 'day', 'week', 'year_month', 'fy'];
+const TEXT_FUNCS = ['first', 'last', 'middle', 'before', 'after', 'between', 'word', 'length', 'find', 'pad'];
+const AGG_FUNCS = ['sum', 'average', 'min', 'max', 'median', 'count', 'count_distinct', 'first', 'last', 'count_rows'];
+
+function addColumnStep(s) {
+  fields(s, ['op', 'name', 'mode', 'value', 'columns', 'separator', 'left', 'operator', 'right_column', 'right_value', 'within',
+    'descending', 'rules', 'otherwise', 'part', 'breaks', 'labels', 'func', 'count', 'start', 'find_text', 'end_text', 'from_end',
+    'if_missing', 'ignore_case', 'pad_with']);
+  const d = {
+    op: s.op, name: col(s.name),
+    mode: oneOf(s.mode, ['constant', 'combine', 'math', 'running_total', 'rank', 'percent', 'if_then', 'date_part', 'ranges', 'text']),
+    value: scalar(s.value === undefined ? null : s.value),
+    columns: s.columns === undefined || s.columns === null ? null : list(s.columns, col),
+    separator: s.separator === undefined ? ' ' : text(s.separator, { max: 20 }),
+    left: opt(s.left, col),
+    operator: s.operator === undefined || s.operator === null ? null : oneOf(s.operator, ['+', '-', '*', '/']),
+    right_column: opt(s.right_column, col),
+    right_value: opt(s.right_value, float),
+    within: s.within === undefined || s.within === null ? null : list(s.within, col),
+    descending: bool(s.descending, true),
+    rules: s.rules === undefined || s.rules === null ? null : list(s.rules, (r) => {
+      const c = condition(r, ['then']);
+      return { ...c, then: r.then === undefined ? '' : text(r.then, { max: 500 }) };
+    }, { max: 20 }),
+    otherwise: s.otherwise === undefined ? '' : text(s.otherwise, { max: 500 }),
+    part: s.part === undefined || s.part === null ? null : oneOf(s.part, DATE_PARTS),
+    breaks: s.breaks === undefined || s.breaks === null ? null : list(s.breaks, float, { max: 30 }),
+    labels: s.labels === undefined || s.labels === null ? null : list(s.labels, (x) => text(x, { max: 100 }), { max: 31 }),
+    func: s.func === undefined || s.func === null ? null : oneOf(s.func, TEXT_FUNCS),
+    count: s.count === undefined || s.count === null ? null : int(s.count, 1, 10_000),
+    start: s.start === undefined || s.start === null ? null : int(s.start, 1, 100_000),
+    find_text: opt(s.find_text, (x) => text(x, { min: 1, max: 200 })),
+    end_text: opt(s.end_text, (x) => text(x, { min: 1, max: 200 })),
+    from_end: bool(s.from_end, false),
+    if_missing: oneOf(s.if_missing, ['blank', 'all'], 'blank'),
+    ignore_case: bool(s.ignore_case, false),
+    pad_with: s.pad_with === undefined ? '0' : text(s.pad_with, { min: 1, max: 1 }),
+  };
+  // AddColumn._mode_fields: whatever pydantic would refuse, the server explains.
+  const m = d.mode;
+  if (['running_total', 'rank', 'percent', 'ranges'].includes(m) && !d.left) no('number column');
+  if (m === 'date_part' && (!d.left || !d.part)) no('date part');
+  if (m === 'if_then' && !(d.rules && d.rules.length)) no('rules');
+  if (m === 'ranges') {
+    if (!(d.breaks && d.breaks.length)) no('ranges');
+    if (d.breaks.some((b, i) => i && b <= d.breaks[i - 1])) no('range order');
+    if (d.labels !== null && d.labels.length !== d.breaks.length + 1) no('range names');
+  }
+  if (m === 'text') {
+    if (!d.left || !d.func) no('text piece');
+    if (['first', 'last', 'middle', 'word', 'pad'].includes(d.func) && !d.count) no('count');
+    if (d.func === 'middle' && !d.start) no('start');
+    if (['before', 'after', 'between', 'find'].includes(d.func) && !d.find_text) no('find text');
+    if (d.func === 'between' && !d.end_text) no('end text');
+  }
+  if (m === 'combine' && !(d.columns && d.columns.length)) no('columns to combine');
+  if (m === 'math' && (!d.left || !d.operator || (d.right_column === null) === (d.right_value === null))) no('math');
+  return d;
+}
+
+function pivotStep(s) {
+  fields(s, ['op', 'rows', 'columns', 'values', 'totals', 'filters', 'filter_match', 'sort_by', 'descending', 'report_filter',
+    'report_values', 'pages']);
+  return {
+    op: s.op, rows: cols(s.rows), columns: opt(s.columns, col),
+    values: list(s.values, (a) => {
+      fields(a, ['func', 'column', 'name']);
+      const func = oneOf(a.func, AGG_FUNCS);
+      const column = opt(a.column, col);
+      if (func !== 'count_rows' && !column) no('aggregation column');
+      return { func, column, name: opt(a.name, col) };
+    }, { max: 20 }),
+    totals: bool(s.totals, false),
+    filters: conditions(s.filters),
+    filter_match: oneOf(s.filter_match, ['all', 'any'], 'all'),
+    sort_by: opt(s.sort_by, (x) => text(x, { min: 1, max: 300 })),
+    descending: bool(s.descending, false),
+    report_filter: opt(s.report_filter, col),
+    report_values: list(s.report_values, (v) => (['string', 'number', 'boolean'].includes(typeof v) ? v : no('report value')), { max: 500 }),
+    pages: opt(s.pages, col),
+  };
 }
 
 /** Validate one step and fill in defaults, or throw Unsupported. */
@@ -76,7 +185,6 @@ export function normalize(step) {
       return { op: s.op, columns: cols(s.columns, { nullable: true }), collapse_spaces: bool(s.collapse_spaces, false) };
     case 'change_case':
       fields(s, ['op', 'columns', 'case']);
-      if (s.case === undefined) no('case');
       return { op: s.op, columns: cols(s.columns), case: oneOf(s.case, ['upper', 'lower', 'title']) };
     case 'remove_blank_rows':
       fields(s, ['op', 'columns', 'when']);
@@ -86,170 +194,100 @@ export function normalize(step) {
       return { op: s.op, columns: cols(s.columns) };
     case 'rename_columns': {
       fields(s, ['op', 'mapping']);
-      if (!isObj(s.mapping) || !Object.keys(s.mapping).length) no('mapping');
       const mapping = {};
-      for (const [k, v] of Object.entries(s.mapping)) mapping[col(k)] = col(v);
+      for (const [k, v] of Object.entries(dict(s.mapping))) mapping[col(k)] = col(v);
       return { op: s.op, mapping };
     }
     case 'filter_rows':
       fields(s, ['op', 'conditions', 'match']);
-      if (!Array.isArray(s.conditions) || s.conditions.length < 1 || s.conditions.length > 20) no('conditions');
-      return { op: s.op, conditions: s.conditions.map(condition), match: oneOf(s.match, ['all', 'any'], 'all') };
+      return { op: s.op, conditions: conditions(s.conditions, 1), match: oneOf(s.match, ['all', 'any'], 'all') };
     case 'sort_rows':
       fields(s, ['op', 'by']);
-      if (!Array.isArray(s.by) || s.by.length < 1 || s.by.length > 10) no('sort keys');
-      return { op: s.op, by: s.by.map((k) => { fields(k, ['column', 'descending']); return { column: col(k.column), descending: bool(k.descending, false) }; }) };
-    case 'select_rows': {
+      return { op: s.op, by: list(s.by, (k) => { fields(k, ['column', 'descending']); return { column: col(k.column), descending: bool(k.descending, false) }; }, { min: 1, max: 10 }) };
+    case 'select_rows':
       fields(s, ['op', 'columns', 'conditions', 'match', 'order_by', 'descending', 'take', 'count', 'distinct']);
-      const columns = s.columns === undefined ? [] : Array.isArray(s.columns) && s.columns.length <= 500 ? s.columns.map(col) : no('columns');
-      const conds = s.conditions === undefined ? [] : Array.isArray(s.conditions) && s.conditions.length <= 20 ? s.conditions.map(condition) : no('conditions');
-      return { op: s.op, columns, conditions: conds, match: oneOf(s.match, ['all', 'any'], 'all'),
-        order_by: s.order_by === undefined || s.order_by === null ? null : col(s.order_by), descending: bool(s.descending, false),
-        take: oneOf(s.take, ['all', 'top', 'bottom'], 'all'), count: count(s.count, 100), distinct: bool(s.distinct, false) };
-    }
+      return { op: s.op, columns: list(s.columns, col, { max: 500 }), conditions: conditions(s.conditions), match: oneOf(s.match, ['all', 'any'], 'all'),
+        order_by: opt(s.order_by, col), descending: bool(s.descending, false),
+        take: oneOf(s.take, ['all', 'top', 'bottom'], 'all'), count: int(s.count, 1, 10_000_000, 100), distinct: bool(s.distinct, false) };
     case 'keep_rows':
       fields(s, ['op', 'position', 'count']);
-      return { op: s.op, position: oneOf(s.position, ['top', 'bottom'], 'top'), count: count(s.count) };
+      return { op: s.op, position: oneOf(s.position, ['top', 'bottom'], 'top'), count: int(s.count, 1, 10_000_000) };
+    case 'replace_values': {
+      fields(s, ['op', 'columns', 'action', 'find', 'replace', 'match', 'case_sensitive', 'clean']);
+      const d = { op: s.op, columns: cols(s.columns), action: oneOf(s.action, ['replace', 'clean'], 'replace'),
+        find: s.find === undefined ? '' : text(s.find), replace: s.replace === undefined ? '' : text(s.replace),
+        match: oneOf(s.match, ['whole', 'part'], 'whole'), case_sensitive: bool(s.case_sensitive, true),
+        clean: s.clean === undefined || s.clean === null ? null : oneOf(s.clean, ['special', 'digits', 'letters', 'email_domain', 'first_word', 'last_word']) };
+      if (d.action === 'clean' && !d.clean) no('clean option');
+      return d;
+    }
+    case 'fill_blanks': {
+      fields(s, ['op', 'columns', 'method', 'value']);
+      const d = { op: s.op, columns: cols(s.columns, { nullable: true }), method: oneOf(s.method, ['value', 'down', 'up'], 'value'),
+        value: scalar(s.value === undefined ? null : s.value) };
+      if (d.method === 'value' && d.value === null) no('fill value');
+      return d;
+    }
+    case 'update_rows': {
+      fields(s, ['op', 'column', 'set_to', 'value', 'from_column', 'conditions', 'match']);
+      const d = { op: s.op, column: col(s.column), set_to: oneOf(s.set_to, ['value', 'column', 'blank'], 'value'),
+        value: s.value === undefined ? '' : text(s.value, { max: 2000 }), from_column: opt(s.from_column, col),
+        conditions: conditions(s.conditions), match: oneOf(s.match, ['all', 'any'], 'all') };
+      if (d.set_to === 'column' && !d.from_column) no('source column');
+      return d;
+    }
+    case 'change_type': {
+      fields(s, ['op', 'columns', 'date_format']);
+      const columns = {};
+      for (const [k, v] of Object.entries(dict(s.columns))) columns[col(k)] = oneOf(v, ['text', 'integer', 'decimal', 'boolean', 'date', 'datetime']);
+      return { op: s.op, columns, date_format: opt(s.date_format, (x) => text(x, { max: 40 })) };
+    }
+    case 'split_column': {
+      fields(s, ['op', 'column', 'delimiter', 'parts', 'names', 'keep_original', 'trim_parts']);
+      const d = { op: s.op, column: col(s.column), delimiter: text(s.delimiter, { min: 1, max: 10 }), parts: int(s.parts, 2, 50, 2),
+        names: s.names === undefined || s.names === null ? null : list(s.names, col),
+        keep_original: bool(s.keep_original, false), trim_parts: bool(s.trim_parts, true) };
+      if (d.names !== null && d.names.length !== d.parts) no('part names');
+      return d;
+    }
+    case 'add_column': return addColumnStep(s);
+    case 'merge':
+      fields(s, ['op', 'other', 'other_name', 'keys', 'how', 'columns', 'first_match', 'suffix']);
+      return { op: s.op, other: typeof s.other === 'string' && FILE_ID.test(s.other) ? s.other : no('file id'),
+        other_name: opt(s.other_name, (x) => text(x, { max: 255 })),
+        keys: list(s.keys, (k) => { fields(k, ['left', 'right']); return { left: col(k.left), right: col(k.right) }; }, { min: 1, max: 5 }),
+        how: oneOf(s.how, ['left', 'inner', 'right', 'full', 'anti', 'semi'], 'left'),
+        columns: s.columns === undefined || s.columns === null ? null : list(s.columns, col),
+        first_match: bool(s.first_match, true), suffix: s.suffix === undefined ? ' (2)' : text(s.suffix, { min: 1, max: 20 }) };
+    case 'stack':
+      fields(s, ['op', 'others', 'other_names', 'this_name', 'source_column']);
+      return { op: s.op, others: list(s.others, (x) => (typeof x === 'string' && FILE_ID.test(x) ? x : no('file id')), { min: 1, max: 50 }),
+        other_names: s.other_names === undefined || s.other_names === null ? null : list(s.other_names, (x) => text(x, { max: 255 })),
+        this_name: opt(s.this_name, (x) => text(x, { max: 255 })), source_column: opt(s.source_column, col) };
+    case 'pivot': return pivotStep(s);
+    case 'unpivot': {
+      fields(s, ['op', 'mode', 'keep', 'columns', 'attribute_name', 'value_name', 'header']);
+      const d = { op: s.op, mode: oneOf(s.mode, ['unpivot', 'transpose'], 'unpivot'), keep: cols(s.keep, { nullable: true }),
+        columns: cols(s.columns, { nullable: true }), attribute_name: s.attribute_name === undefined ? 'Attribute' : col(s.attribute_name),
+        value_name: s.value_name === undefined ? 'Value' : col(s.value_name), header: opt(s.header, col) };
+      if (d.mode === 'unpivot' && !d.keep) no('columns to keep');
+      return d;
+    }
     default: return no('tool');
   }
 }
 
-// ------------------------------------------------------------------------------------------ helpers
+// ------------------------------------------------------------------------------------------ the first tools
 
-const q = (names) => names.map((n) => `'${n}'`).join(', ');
-function need(t, names) {
-  const missing = names.filter((c) => !t.names.includes(c));
-  if (missing.length) throw new ColumnError(`${missing.length === 1 ? 'Column' : 'Columns'} not found: ${q(missing)}.`);
-}
-function needText(t, names, tool) {
-  const bad = names.filter((c) => t.types[t.names.indexOf(c)] !== 'text');
-  if (bad.length) throw new ColumnError(`${tool} works on text columns. Not text: ${q(bad)}.`);
-}
-function noClash(existing, add) {
-  const dupes = [...new Set(add.filter((n, i) => add.indexOf(n) !== i))].sort();
-  if (dupes.length) throw new ColumnError(`New column names repeat: ${q(dupes)}.`);
-  const taken = add.filter((n) => existing.includes(n));
-  if (taken.length) throw new ColumnError(`A column with this name already exists: ${q(taken)}.`);
-}
-const rowsOf = (t) => (t.columns[0] ? t.columns[0].length : t.height || 0);
-const textCols = (t) => t.names.filter((_, i) => t.types[i] === 'text');
-function take(t, idx) {
-  return { names: t.names, types: t.types, columns: t.columns.map((c) => idx.map((i) => c[i])), height: idx.length };
-}
-function withColumn(t, i, values, type = t.types[i]) {
-  const columns = [...t.columns]; columns[i] = values;
-  const types = [...t.types]; types[i] = type;
-  return { names: t.names, types, columns, height: rowsOf(t) };
-}
-const range = (n) => Array.from({ length: n }, (_, i) => i);
-const blankAt = (t, c) => { const v = t.columns[c]; const text = t.types[c] === 'text'; return (r) => v[r] === null || (text && strip(v[r]) === ''); };
-
-// Kleene logic, as Polars' all_horizontal/any_horizontal.
-function allOf(vals) { let n = false; for (const v of vals) { if (v === false) return false; if (v === null) n = true; } return n ? null : true; }
-function anyOf(vals) { let n = false; for (const v of vals) { if (v === true) return true; if (v === null) n = true; } return n ? null : false; }
-
-// ------------------------------------------------------------------------------------------ values typed by people
-
-const TRUE = ['true', 'yes', 'y', '1', 't'];
-const FALSE = ['false', 'no', 'n', '0', 'f'];
-const FRIENDLY = { text: 'text', integer: 'integer', decimal: 'decimal', boolean: 'boolean', date: 'date', datetime: 'datetime' };
-
-/** dtypes.coerce: a typed value made comparable with the column, or ColumnError / Unsupported. */
-function coerce(value, type, column) {
-  if (value === null) return null;
-  const bad = () => new ColumnError(`${pyRepr(value)} isn't a valid ${FRIENDLY[type]} for column '${column}'.`);
-  if (type === 'text') return typeof value === 'string' ? value : value === true ? 'True' : value === false ? 'False' : no('number as text');
-  if (type === 'integer' || type === 'decimal') {
-    if (typeof value === 'boolean') throw bad();
-    if (typeof value === 'number') return value;
-    const s = value.replace(/[,\s₹$€£¥%]/gu, '');
-    if (/^-?[0-9]+$/.test(s)) return Number(s);
-    if (/^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$/.test(s)) return Number(s);
-    if (/[0-9]|inf|nan|_/i.test(s) || /\p{Nd}/u.test(s)) no('unusual number'); // Python may still read it
-    throw bad();
-  }
-  if (type === 'boolean') {
-    if (typeof value === 'boolean') return value;
-    const t = String(value).replace(/^[\s]+|[\s]+$/gu, '').toLowerCase();
-    if (TRUE.includes(t)) return true;
-    if (FALSE.includes(t)) return false;
-    throw bad();
-  }
-  if (type === 'date') {
-    if (typeof value !== 'string') throw bad();
-    const m = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(value.replace(/^[\s]+|[\s]+$/gu, '').slice(0, 10));
-    if (!m) no('unusual date');
-    const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
-    if (mo < 1 || mo > 12 || d < 1 || d > new Date(Date.UTC(y, mo, 0)).getUTCDate() || y < 1) throw bad();
-    return daysFromCivil(y, mo, d);
-  }
-  if (type === 'datetime') {
-    if (typeof value !== 'string') throw bad();
-    const m = /^([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{1,6}))?)?)?$/.exec(value.replace(/^[\s]+|[\s]+$/gu, ''));
-    if (!m) no('unusual date and time');
-    const [y, mo, d, h = 0, mi = 0, s = 0] = m.slice(1, 7).map((x) => (x === undefined ? 0 : Number(x)));
-    if (mo < 1 || mo > 12 || d < 1 || d > new Date(Date.UTC(y, mo, 0)).getUTCDate() || h > 23 || mi > 59 || s > 59 || y < 1) throw bad();
-    const micro = m[7] ? Number(m[7].padEnd(6, '0')) : 0;
-    return BigInt(daysFromCivil(y, mo, d)) * DAY_US + BigInt(h * 3600 + mi * 60 + s) * 1000000n + BigInt(micro);
-  }
-  return no('type');
-}
-
-/** Condition.expr: one true/false/null per row. */
-function conditionTest(t, c) {
-  const i = t.names.indexOf(c.column);
-  const type = t.types[i];
-  const vals = t.columns[i];
-  const { operator: op } = c;
-  if (op === 'is_blank') { const b = blankAt(t, i); return (r) => b(r); }
-  if (op === 'not_blank') { const b = blankAt(t, i); return (r) => !b(r); }
-  if (['contains', 'not_contains', 'starts_with', 'ends_with'].includes(op)) {
-    let v = typeof c.value === 'string' ? c.value : c.value === true ? 'True' : c.value === false ? 'False' : no('number to compare as text');
-    if (!c.case_sensitive) v = v.toLowerCase();
-    const textOf = (r) => { const s = asText(vals[r], type); return s === null ? null : c.case_sensitive ? s : s.toLowerCase(); };
-    if (op === 'starts_with') return (r) => { const s = textOf(r); return s === null ? null : s.startsWith(v); };
-    if (op === 'ends_with') return (r) => { const s = textOf(r); return s === null ? null : s.endsWith(v); };
-    if (op === 'contains') return (r) => { const s = textOf(r); return s === null ? null : s.includes(v); };
-    return (r) => { const s = textOf(r); return s === null ? true : !s.includes(v); };
-  }
-  if (op === 'in_list') {
-    // Polars refuses some int/float mixes here; JavaScript can't tell 1 from 1.0, so numbers go to the server.
-    if (type === 'integer' || type === 'decimal') no('number list');
-    const wanted = c.value.map((v) => coerce(v, type, c.column));
-    if (type === 'text' && !c.case_sensitive) {
-      const set = new Set(wanted.map((v) => (v === null ? 'none' : String(v).toLowerCase())));
-      return (r) => (vals[r] === null ? null : set.has(vals[r].toLowerCase()));
-    }
-    const set = new Set(wanted.map(key));
-    return (r) => (vals[r] === null ? null : set.has(key(vals[r])));
-  }
-  let v = coerce(c.value, type, c.column);
-  const lower = type === 'text' && !c.case_sensitive && (op === 'equals' || op === 'not_equals');
-  if (lower) v = v.toLowerCase();
-  const at = (r) => (lower && vals[r] !== null ? vals[r].toLowerCase() : vals[r]);
-  const cmp = (r) => compare(at(r), v, type);
-  switch (op) {
-    case 'equals': return (r) => (vals[r] === null ? null : cmp(r) === 0);
-    case 'not_equals': return (r) => (vals[r] === null ? true : cmp(r) !== 0);
-    case 'greater_than': return (r) => (vals[r] === null ? null : cmp(r) > 0);
-    case 'greater_or_equal': return (r) => (vals[r] === null ? null : cmp(r) >= 0);
-    case 'less_than': return (r) => (vals[r] === null ? null : cmp(r) < 0);
-    default: return (r) => (vals[r] === null ? null : cmp(r) <= 0);
-  }
-}
-
-function filterRows(t, conditions, match) {
-  need(t, conditions.map((c) => c.column));
-  const tests = conditions.map((c) => conditionTest(t, c));
-  const join = match === 'all' ? allOf : anyOf;
-  const idx = [];
-  const n = rowsOf(t);
-  for (let r = 0; r < n; r += 1) if (join(tests.map((f) => f(r))) === true) idx.push(r);
-  return take(t, idx);
+function filterRows(t, conds, match) {
+  need(t, conds.map((c) => c.column));
+  const hit = matcher(t, conds, match);
+  return take(t, range(rowsOf(t)).filter((r) => hit(r) === true));
 }
 
 function sortRows(t, by) {
   const keys = by.map((k) => { const i = t.names.indexOf(k.column); return { v: t.columns[i], type: t.types[i], desc: k.descending }; });
+  for (const k of keys) if (k.type === 'decimal' && k.v.some((x) => x !== null && Number.isNaN(x))) no('NaN');
   const idx = range(rowsOf(t));
   idx.sort((a, b) => {
     for (const k of keys) {
@@ -263,11 +301,6 @@ function sortRows(t, by) {
   return take(t, idx);
 }
 
-function rowKeys(t, names) {
-  const cs = names.map((n) => t.columns[t.names.indexOf(n)]);
-  return range(rowsOf(t)).map((r) => cs.map((c) => key(c[r])).join('\u0001'));
-}
-
 function titlecase(s) {
   let out = '';
   let upper = true;
@@ -278,9 +311,7 @@ function titlecase(s) {
   return out;
 }
 
-// ------------------------------------------------------------------------------------------ the tools
-
-function run(t, s) {
+function run(t, s, resolve) {
   switch (s.op) {
     case 'remove_duplicates': {
       if (s.columns) need(t, s.columns);
@@ -295,8 +326,7 @@ function run(t, s) {
       for (const r of order) if (!seen.has(keys[r])) { seen.add(keys[r]); original[r] = true; }
       if (s.action === 'mark') {
         noClash(t.names, [s.mark_column]);
-        return { names: [...t.names, s.mark_column], types: [...t.types, 'text'],
-          columns: [...t.columns, original.map((o) => (o ? 'No' : 'Yes'))], height: keys.length };
+        return append(t, s.mark_column, original.map((o) => (o ? 'No' : 'Yes')), 'str');
       }
       return take(t, range(keys.length).filter((r) => original[r]));
     }
@@ -330,20 +360,17 @@ function run(t, s) {
     case 'remove_columns': {
       need(t, s.columns);
       if (t.names.every((n) => s.columns.includes(n))) throw new ColumnError("You can't remove every column — keep at least one.");
-      const keep = t.names.map((n, i) => i).filter((i) => !s.columns.includes(t.names[i]));
-      return { names: keep.map((i) => t.names[i]), types: keep.map((i) => t.types[i]), columns: keep.map((i) => t.columns[i]), height: rowsOf(t) };
+      return pick(t, range(t.names.length).filter((i) => !s.columns.includes(t.names[i])));
     }
-    case 'keep_columns': {
+    case 'keep_columns':
       need(t, s.columns);
       if (new Set(s.columns).size !== s.columns.length) throw new ColumnError('Each column can only be chosen once.');
-      const keep = s.columns.map((n) => t.names.indexOf(n));
-      return { names: [...s.columns], types: keep.map((i) => t.types[i]), columns: keep.map((i) => t.columns[i]), height: rowsOf(t) };
-    }
+      return pick(t, s.columns.map((n) => t.names.indexOf(n)));
     case 'rename_columns': {
       const from = Object.keys(s.mapping);
       need(t, from);
       noClash(t.names.filter((n) => !from.includes(n)), Object.values(s.mapping));
-      return { names: t.names.map((n) => (n in s.mapping ? s.mapping[n] : n)), types: t.types, columns: t.columns, height: rowsOf(t) };
+      return pick(t, range(t.names.length), t.names.map((n) => (n in s.mapping ? s.mapping[n] : n)));
     }
     case 'filter_rows':
       return filterRows(t, s.conditions, s.match);
@@ -355,19 +382,16 @@ function run(t, s) {
       let out = t;
       if (s.conditions.length) out = filterRows(out, s.conditions, s.match);
       if (s.order_by) out = sortRows(out, [{ column: s.order_by, descending: s.descending }]);
-      if (s.columns.length) {
-        const names = [...new Set(s.columns)];
-        const idx = names.map((n) => out.names.indexOf(n));
-        out = { names, types: idx.map((i) => out.types[i]), columns: idx.map((i) => out.columns[i]), height: rowsOf(out) };
-      }
+      if (s.columns.length) out = pick(out, [...new Set(s.columns)].map((n) => out.names.indexOf(n)));
       if (s.distinct) {
         const keys = rowKeys(out, out.names);
         const seen = new Set();
         out = take(out, range(keys.length).filter((r) => (seen.has(keys[r]) ? false : seen.add(keys[r]))));
       }
       const n = rowsOf(out);
-      if (s.take === 'top') out = take(out, range(Math.min(n, s.count)));
-      else if (s.take === 'bottom') out = take(out, range(Math.min(n, s.count)).map((i) => n - Math.min(n, s.count) + i));
+      const k = Math.min(n, s.count);
+      if (s.take === 'top') out = take(out, range(k));
+      else if (s.take === 'bottom') out = take(out, range(k).map((i) => n - k + i));
       return out;
     }
     case 'keep_rows': {
@@ -375,16 +399,29 @@ function run(t, s) {
       const k = Math.min(n, s.count);
       return take(t, s.position === 'top' ? range(k) : range(k).map((i) => n - k + i));
     }
+    case 'replace_values': return replaceValues(t, s);
+    case 'fill_blanks': return fillBlanks(t, s);
+    case 'update_rows': return updateRows(t, s);
+    case 'change_type': return changeType(t, s);
+    case 'split_column': return splitColumn(t, s);
+    case 'add_column': return addColumn(t, s);
+    case 'merge': return merge(t, s, resolve);
+    case 'stack': return stack(t, s, resolve);
+    case 'pivot': return pivot(t, s);
+    case 'unpivot': return unpivot(t, s);
     default: return no('tool');
   }
 }
 
-/** pipeline.build: apply every step in order; a ColumnError becomes the server's StepError. */
-export function build(table, steps) {
-  let t = { ...table, height: rowsOf(table) };
+/**
+ * pipeline.build: apply every step in order; a ColumnError becomes the server's StepError.
+ * `resolve(id)` gives another phone file's table for Merge and Stack (null if it's gone; Unsupported if it's on the server).
+ */
+export function build(table, steps, resolve = null) {
+  let t = { ...table, dtypes: dtypesOf(table), height: rowsOf(table) };
   steps.forEach((s, i) => {
     try {
-      t = run(t, s);
+      t = run(t, s, resolve);
     } catch (err) {
       if (err instanceof ColumnError) throw new StepError(err.message, i, s.op);
       throw err;
@@ -393,5 +430,11 @@ export function build(table, steps) {
   return t;
 }
 
+/** The "matched" count the server adds to a draft preview whose last step is Update rows. */
+export function matchedRows(table, steps, resolve = null) {
+  const last = steps[steps.length - 1];
+  return updateMatched(build(table, steps.slice(0, -1), resolve), last);
+}
+
 export function label(op) { return LABELS[op] || 'Step'; }
-export { rowsOf };
+export { rowsOf, key };

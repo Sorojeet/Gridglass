@@ -44,6 +44,8 @@ def cellv(kind):
     if kind == "date": return date()
     if kind == "bool": return random.choice(["true","false","True","FALSE","yes"," true "])
     if kind == "int": return str(random.randint(-50, 50))
+    if kind == "money": return f"{random.randint(-5000, 900000) / 100:.2f}"
+    if kind == "cat": return random.choice(["North", "South", "East", "West", "north"])
     return random.choice(words) + (str(random.randint(0,9)) if random.random()<.3 else "")
 def q(s, sep):
     if random.random() < .15 or any(c in s for c in [sep, '"', "\n", "\r"]):
@@ -56,9 +58,9 @@ def make_cases(folder, n, seed):
     for i in range(n):
         sep = random.choice([",",",",",",";","\t","|"])
         ncol = random.randint(1,7)
-        kinds = [random.choice(["num","date","text","bool","int","num","date"]) for _ in range(ncol)]
+        kinds = [random.choice(["num","date","text","bool","int","num","date","money","cat"]) for _ in range(ncol)]
         # mostly-consistent columns: a column sticks to one kind, with occasional mess
-        nrow = random.randint(0, 60)
+        nrow = random.randint(0, 60) if random.random() < .9 else random.randint(100, 1500)  # some big enough for long sums
         lines = []
         if random.random() < .25:
             for _ in range(random.randint(1,3)):
@@ -68,7 +70,8 @@ def make_cases(folder, n, seed):
             lines.append(sep.join(q(h, sep) for h in hdr))
         for _ in range(nrow):
             if random.random() < .03: lines.append(""); continue
-            row = [cellv(k) if random.random() > .05 else cellv(random.choice(["num","date","text"])) for k in kinds]
+            mess = .05 if nrow <= 60 else .0003  # big files: clean columns, so number tools get long columns
+            row = [cellv(k) if random.random() > mess else cellv(random.choice(["num","date","text"])) for k in kinds]
             if random.random() < .05: row = row[:random.randint(0, ncol)]
             if random.random() < .03: row = row + ["extra"]
             lines.append(sep.join(q(c, sep) for c in row))

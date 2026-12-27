@@ -448,6 +448,8 @@ def test_pivot_sort_and_report_filter(phone):
 def test_pivot_report_filter_pages(phone):
     import fastexcel
 
+    # Five downloads: already rated, so the rating card can't open over the screen half-way through.
+    phone.ctx.add_init_script("try { localStorage.setItem('gg.rating', JSON.stringify({ rated: true })); } catch (e) {}")
     page = phone.upload_sample("pivot")
     page.click('[data-col-none="rows"]')
     page.click('[data-field="rows"] [data-col="Customer"]')
@@ -1597,9 +1599,10 @@ def test_pivot_filter_and_percentage_labels(phone):
     expect(page.locator("#chart svg")).to_contain_text("%")
     apply(page)
     step = page.evaluate("""async () => {
-        let id = sessionStorage.getItem('gg.file');
-        id = JSON.parse(localStorage.getItem('gg.local.alias') || '{}')[id] || id;  // moved from the phone engine
-        return (await (await fetch(`/api/v1/files/${id}`)).json()).file.steps[0];
+        const id = sessionStorage.getItem('gg.file');
+        const { routeApi } = await import('/static/js/local/shim.js');  // the file may be on the phone (app)
+        const r = await routeApi(`/files/${id}`);
+        return (r.data ?? await (await fetch(`/api/v1${r.path}`)).json()).file.steps[0];
     }""")
     assert step["filters"] == [{"column": "City", "operator": "equals", "value": "Pune", "case_sensitive": False}]
 
