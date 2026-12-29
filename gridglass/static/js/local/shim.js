@@ -3,7 +3,7 @@
 // know the difference. When a file needs something only the server does (another tool, a data check, PDF,
 // Excel input…), it is uploaded once, with its header row and steps, and from then on lives on the server.
 import { IngestError, Unsupported, ingestText, localFormat, topRows } from './ingest.js';
-import { LOCAL_OPS, StepError, build, normalize } from './steps.js';
+import { LOCAL_OPS, StepError, build, matchedRows, normalize } from './steps.js';
 import { ExportError, distinctValues, exportTable, preview, profile } from './engine.js';
 
 const LIMITS = { PREVIEW_ROWS: 200, PAGE_ROWS: 1000, BROWSE_MAX_ROWS: 10_000, EDIT_ROWS: 1000, MAX_STEPS: 200, RETENTION_MINUTES: 60 };
@@ -89,11 +89,20 @@ function source(f) {
   return f.source;
 }
 
+/** Another phone file's table, for Merge and Stack; a file that isn't on the phone is the server's to find. */
+function resolve(id) {
+  const other = local(id);
+  if (!other) throw new Unsupported('a file on the server');
+  return source(other);
+}
+
 /** The table after these (normalized) steps; a few recent results are kept, previews ask often. */
 function result(f, steps) {
-  const k = JSON.stringify(steps);
+  // Merge and Stack read other files: a result is only reused while those are unchanged.
+  const others = steps.flatMap((s) => (s.op === 'merge' ? [s.other] : s.op === 'stack' ? s.others : []));
+  const k = JSON.stringify([steps, others.map((id) => files.get(id)?.version ?? 0)]);
   if (f.cache.has(k)) return f.cache.get(k);
-  const t = build(source(f), steps);
+  const t = build(source(f), steps, resolve);
   f.cache.set(k, t);
   if (f.cache.size > 4) f.cache.delete(f.cache.keys().next().value);
   return t;
@@ -133,6 +142,7 @@ function reingest(f, header) {
   const { table, headerRow } = ingestText(f.bytes, f.fmt, header);
   f.source = table;
   f.cache = new Map();
+  f.version = (f.version || 0) + 1;
   f.meta = { ...f.meta, header_row: headerRow, rows: table.columns[0]?.length || 0, columns: table.names, steps: [] };
   save(f);
   return table;
@@ -149,7 +159,10 @@ function handle(f, rest, method, body, params) {
     case 'GET preview': return { preview: page(t0(), params) };
     case 'POST preview': {
       const raw = body && typeof body === 'object' && !Array.isArray(body) ? (body.steps ?? f.meta.steps) : fail('invalid_steps', 'Send a JSON object.');
-      return { preview: page(result(f, parseSteps(raw)), params) };
+      const steps = parseSteps(raw);
+      const out = { preview: page(result(f, steps), params) };
+      if (steps.length && steps[steps.length - 1].op === 'update_rows') out.matched = matchedRows(source(f), steps, resolve);
+      return out;
     }
     case 'GET columns': return { columns: profile(result(f, savedSteps(f, params))) };
     case 'GET values': {
@@ -170,7 +183,8 @@ function handle(f, rest, method, body, params) {
       if (!('row' in body)) fail('bad_file', 'Choose the row that holds the headers.');
       const row = body.row;
       if (row !== null && !(Number.isInteger(row) && row >= 0 && row < 1000)) fail('bad_file', 'Choose the row that holds the headers.');
-      return { file: f.meta, preview: page(reingest(f, row), params) };
+      const t = reingest(f, row); // first: it replaces f.meta
+      return { file: f.meta, preview: page(t, params) };
     }
     case 'PUT sheet': fail('bad_file', 'Only .xlsx and .xls files have sheets.'); break;
     case 'GET sheets': fail('bad_file', 'Only a workbook (.xlsx or .xls) has sheets to split into files.'); break;
@@ -339,7 +353,8 @@ export async function routeExport(id, path, params) {
   if (f && path === 'export' && !split) {
     const fmt = (params.get('format') || 'csv').toLowerCase();
     try {
-      const { blob, ext } = await exportTable(result(f, f.meta.steps), fmt, { columns: params.getAll('columns') });
+      const decimals = f.meta.steps.some((s) => s.op === 'pivot') ? 2 : null; // pivot results: 1250.50, as the app shows them
+      const { blob, ext } = await exportTable(result(f, f.meta.steps), fmt, { columns: params.getAll('columns'), decimals });
       return { blob, name: `${stem(f.meta.filename)}-gridglass.${ext}` };
     } catch (err) {
       const e = asLocalError(err);

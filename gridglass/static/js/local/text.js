@@ -81,7 +81,7 @@ export function countChar(s, ch) {
 }
 
 // Rust's char::is_whitespace (Polars' strip_chars): unlike JavaScript's trim(), not U+FEFF.
-const RUST_WS = '\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000';
+export const RUST_WS = '\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000';
 const LEAD = new RegExp(`^[${RUST_WS}]+`);
 const TRAIL = new RegExp(`[${RUST_WS}]+$`);
 export const RUST_WS_CLASS = `[${RUST_WS}]`;

@@ -1,6 +1,6 @@
 """The phone engine (gridglass/static/js/local) gives exactly the server's answers.
 
-Random CSV/TSV files (tests/parity/gen.py) are read, and random steps with the tools the phone runs are
+Random CSV/TSV files (tests/parity/gen.py) are read, and random steps with every tool are
 applied, by the server engine and by the phone engine (under Node); previews, column stats, filter values
 and CSV/JSON/XLSX downloads must match. Run more with: PARITY_CASES=3000 PARITY_SEED=7 pytest tests/test_parity.py
 """
@@ -49,4 +49,4 @@ def test_phone_engine_matches_the_server(tmp_path):
             continue  # names differing only in case: the server's table drops a column, the phone keeps them all
         assert got == want, x.stem
         checked += 1
-    assert checked >= n * 0.8
+    assert checked >= n * 0.6  # the rest end in a step error (random options) or go to the server

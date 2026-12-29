@@ -82,22 +82,22 @@ export class ExportError extends Error {
 const MIME = { csv: 'text/csv', json: 'application/json', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
 
 /** io.export for one file without splitting (anything else goes to the server). Returns { blob, ext }. */
-export async function exportTable(t, fmt, { columns = null } = {}) {
+export async function exportTable(t, fmt, { columns = null, decimals = null } = {}) {
   if (!['csv', 'json', 'xlsx'].includes(fmt)) throw new Unsupported(`export as ${fmt}`);
   let table = t;
   if (columns && columns.length) {
     const missing = columns.find((c) => !t.names.includes(c));
     if (missing !== undefined) throw new ExportError(`Column not found: '${missing}'.`);
     const idx = columns.map((c) => t.names.indexOf(c));
-    table = { names: [...columns], types: idx.map((i) => t.types[i]), columns: idx.map((i) => t.columns[i]), height: rowsOf(t) };
+    table = { names: [...columns], types: idx.map((i) => t.types[i]), dtypes: t.dtypes && idx.map((i) => t.dtypes[i]), columns: idx.map((i) => t.columns[i]), height: rowsOf(t) };
   }
   const rows = Array.from({ length: rowsOf(table) }, (_, i) => i);
-  if (fmt === 'csv') return { blob: new Blob([writeCsv(table, rows)], { type: MIME.csv }), ext: 'csv' };
+  if (fmt === 'csv') return { blob: new Blob([writeCsv(table, rows, decimals)], { type: MIME.csv }), ext: 'csv' };
   if (fmt === 'json') return { blob: new Blob([writeJson(table, rows)], { type: MIME.json }), ext: 'json' };
   if (rows.length > XLSX_MAX_ROWS) {
     throw new ExportError(`A .xlsx sheet holds at most ${XLSX_MAX_ROWS.toLocaleString('en-US')} rows; this has ${rows.length.toLocaleString('en-US')}. Export as CSV instead.`);
   }
-  return { blob: new Blob([await writeXlsx(table, rows)], { type: MIME.xlsx }), ext: 'xlsx' };
+  return { blob: new Blob([await writeXlsx(table, rows, decimals)], { type: MIME.xlsx }), ext: 'xlsx' };
 }
 
 export { compareText };

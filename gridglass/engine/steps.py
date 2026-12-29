@@ -810,6 +810,11 @@ class AddColumn(Step):
         x = pl.col(self.left)
         if self.mode == "running_total":
             expr = x.fill_null(0).cum_sum()
+            if not self.within:
+                # The streaming engine adds up a long file in blocks, so decimals would come out a little
+                # differently from machine to machine; given the whole column, it's one pass, top to bottom.
+                kind = pl.Series([], dtype=schema[self.left]).fill_null(0).cum_sum().dtype
+                expr = x.fill_null(0).map_batches(lambda s: s.cum_sum(), return_dtype=kind)
         elif self.mode == "rank":
             expr = x.rank(method="min", descending=self.descending).cast(pl.Int64)
         else:
@@ -866,8 +871,14 @@ class Merge(Step):
         # Give the second file's keys this file's names, so every join type shows one key column named as here.
         clash = {c: f"{c}{self.suffix}" for c in bring if c in lefts and c not in rights}
         right = right.rename(clash).rename({r: l for l, r in zip(lefts, rights) if r != l})
-        out = lf.join(right, on=lefts, how=self.how, suffix=self.suffix,
-                      coalesce=True, maintain_order=self.ORDER[self.how])
+        # Rows in a fixed order: this file's, then the second file's for repeated matches. (The join alone keeps
+        # one side's order only, and repeated matches could come in a different order on another machine.)
+        li, ri = "__gridglass_left_row__", "__gridglass_right_row__"
+        out = lf.with_row_index(li).join(right.with_row_index(ri), on=lefts, how=self.how, suffix=self.suffix,
+                                         coalesce=True, maintain_order=self.ORDER[self.how])
+        if self.how in ("left", "inner", "right", "full"):
+            out = out.sort([ri, li] if self.how == "right" else [li, ri], nulls_last=True, maintain_order=True)
+        out = out.drop([li, ri], strict=False)
         names = out.collect_schema().names()  # keep this file's column order, new columns after
         first = [c for c in schema.names() if c in names]
         return out.select(first + [c for c in names if c not in first])
@@ -1194,10 +1205,13 @@ class Unpivot(Step):
         no_clash(self.keep, [self.attribute_name, self.value_name])
         if len({schema[c] for c in on}) > 1:  # mixed types can't share one column
             lf = lf.with_columns(pl.col(on).cast(pl.String))
+        # One column after another (every row for the first, then the next…). LazyFrame.unpivot interleaves
+        # blocks of rows when the streaming engine splits the file, so its order would depend on the machine.
         # Temporary names: the table may already have columns called Attribute or Value among those turned into rows.
         attr, val = "__gridglass_attr__", "__gridglass_value__"
-        return (lf.unpivot(on=on, index=self.keep, variable_name=attr, value_name=val)
-                .rename({attr: self.attribute_name, val: self.value_name}))
+        parts = [lf.select(*[pl.col(k) for k in self.keep], pl.lit(c, dtype=pl.String).alias(attr), pl.col(c).alias(val))
+                 for c in on]
+        return pl.concat(parts, how="vertical").rename({attr: self.attribute_name, val: self.value_name})
 
     def _transpose(self, lf, schema):
         from .io import _clean_names, infer_types

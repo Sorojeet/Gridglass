@@ -99,13 +99,42 @@ def test_a_tool_only_the_server_has_moves_the_file_there(phone, tmp_path):
     [meta] = page.evaluate(KEPT_ON_PHONE)
     local_id = meta["id"]
     assert phone.server_calls == []
-    page.goto(phone.base + "/#/tool/pivot")               # not on the phone yet
+    page.goto(phone.base + "/#/tool/sort_rows")
     page.wait_for_selector("#pv table")
-    expect(page.locator("body")).to_contain_text("4 rows · 5 columns · 1 step applied")
+    page.click('[data-action="check"]')                   # the data check isn't on the phone
+    expect(page.locator("#health")).to_contain_text("Looked at all 4 rows")
     uploads = [c for c in phone.server_calls if c.startswith("POST") and c.endswith("/api/v1/files")]
     assert len(uploads) == 1                              # moved once, with its steps
     assert page.evaluate("sessionStorage.getItem('gg.file')") == local_id  # the app still knows it by one id
     assert page.evaluate(KEPT_ON_PHONE) == []             # and the phone no longer keeps a copy
+
+
+def test_pivot_and_merge_stay_on_the_phone(phone, tmp_path):
+    page = on_phone(phone).open("/")
+    page.route("**/api/v1/files**", lambda route: route.abort())  # no server for files at all
+    open_csv(page, tmp_path, tool="pivot")
+    page.click('[data-col-none="rows"]')
+    page.click('[data-field="rows"] [data-col="City"]')
+    page.select_option("#a0c", "Amount")
+    apply(page)
+    expect(page.locator(".done h1")).to_have_text("Pivot table ready — 4 rows")  # 3 cities + Grand Total
+    text = open(download(page, "csv").path(), encoding="utf-8-sig").read().splitlines()
+    assert text == ["City,Sum of Amount", " Pune ,2501.00", "Delhi,1235367.00", "Goa,-120.00", "Grand Total,1237748.00"]
+    # Merge with a second file that's also on the phone.
+    other = tmp_path / "zones.csv"
+    other.write_text("Place,Zone\nDelhi,North\nGoa,West\n")
+    page = phone.ctx.new_page()                           # a new tab: no file open yet
+    page.route("**/api/v1/files**", lambda route: route.abort())
+    page.goto(phone.base + "/")
+    open_csv(page, tmp_path, tool="merge")
+    page.set_input_files("#file2", str(other))
+    expect(page.locator(".file-chip.second")).to_contain_text("zones.csv")
+    page.select_option("#k0l", "City")
+    page.select_option("#k0r", "Place")
+    apply(page)
+    text = open(download(page, "csv").path(), encoding="utf-8-sig").read().splitlines()
+    assert text[0].endswith(",Zone") and sum(line.endswith(",North") for line in text) == 2
+    assert phone.server_calls == []
 
 
 def test_excel_files_go_to_the_server(phone, tmp_path):
