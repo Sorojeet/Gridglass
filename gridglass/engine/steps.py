@@ -878,6 +878,8 @@ class Merge(Step):
                                          coalesce=True, maintain_order=self.ORDER[self.how])
         if self.how in ("left", "inner", "right", "full"):
             out = out.sort([ri, li] if self.how == "right" else [li, ri], nulls_last=True, maintain_order=True)
+        else:  # anti and semi: this file's rows, in its order
+            out = out.sort(li, maintain_order=True)
         out = out.drop([li, ri], strict=False)
         names = out.collect_schema().names()  # keep this file's column order, new columns after
         first = [c for c in schema.names() if c in names]
@@ -998,6 +1000,13 @@ class Aggregation(BaseModel):
         if self.func in ("sum", "average", "median"):
             e = e.round(DECIMALS)  # money-style totals: 236.67, not 236.66666666666666
         return e.alias(self.output_name())
+
+
+def _grouped(lf: pl.LazyFrame, keys: list[str], exprs: list[pl.Expr]) -> pl.LazyFrame:
+    """group_by(keys, maintain_order=True).agg(exprs) with the order made explicit: groups as they first appear.
+    (Polars 2.1's optimizer can drop maintain_order, for instance when the only value is a row count.)"""
+    first = "__gridglass_first_row__"
+    return lf.with_row_index(first).group_by(keys).agg([*exprs, pl.col(first).min()]).sort(first).drop(first)
 
 
 class Pivot(Step):
@@ -1121,7 +1130,7 @@ class Pivot(Step):
         exprs = [a.expr() for a in aggs]
 
         if not self.columns:  # group-by
-            out = self._sorted(lf.group_by(self.rows, maintain_order=True).agg(exprs), lf, exprs, names)
+            out = self._sorted(_grouped(lf, self.rows, exprs), lf, exprs, names)
             if self.totals:
                 out = self._with_total(out, lf.select(exprs))
             return out
@@ -1132,7 +1141,7 @@ class Pivot(Step):
         lf = lf.with_columns(pl.when(c.is_null() | (c.str.strip_chars() == "")).then(pl.lit(self.BLANK))
                              .when(c.is_in(self.rows)).then(c + " (2)")  # a value named like a Rows column
                              .otherwise(c).alias(self.columns))
-        long = lf.group_by(keys, maintain_order=True).agg(exprs).collect()
+        long = _grouped(lf, keys, exprs).collect()
         n = long.get_column(self.columns).n_unique()
         if n * len(aggs) > self.max_columns:
             raise ColumnError(
@@ -1155,7 +1164,7 @@ class Pivot(Step):
                       .rename({n: total_name(n) for n in names}).collect())
         wide = wide.join(row_totals, on=self.rows, how="left", nulls_equal=True, maintain_order="left")
         tmp = "__gridglass_total__"
-        bottom = (lf.group_by(self.columns, maintain_order=True).agg(exprs)
+        bottom = (_grouped(lf, [self.columns], exprs)
                   .with_columns(pl.lit(tmp).alias(tmp)).collect()
                   .pivot(on=self.columns, index=tmp, values=names, aggregate_function="first", separator=self.SEP)
                   .drop(tmp))

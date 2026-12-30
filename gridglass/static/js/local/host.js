@@ -1,15 +1,17 @@
 // The phone engine's side of the app's requests: the files kept on the phone (IndexedDB), reading them and
 // running the tools. It runs in a background worker (worker.js) so a big file never freezes the screen, or in
 // the page itself if a worker can't start. shim.js talks to it with plain messages: dispatch(message).
-import { IngestError, Unsupported, ingestText, localFormat, topRows } from './ingest.js';
+import { IngestError, Unsupported, checkWorkbook, gridTop, ingestGrid, ingestText, localFormat, sheetSize, topRows } from './ingest.js';
+import { openWorkbook } from './xlsxread.js';
 import { StepError, build, matchedRows, normalize } from './steps.js';
 import { ExportError, distinctValues, exportTable, preview, profile } from './engine.js';
 
 export const LIMITS = { PREVIEW_ROWS: 200, PAGE_ROWS: 1000, BROWSE_MAX_ROWS: 10_000, EDIT_ROWS: 1000, MAX_STEPS: 200, RETENTION_MINUTES: 60 };
 const STATUS = { invalid_steps: 400, bad_file: 400, step_failed: 422, export_failed: 422, error: 422, too_many_rows: 422 };
+const MAX_WORKBOOK_BYTES = 10 * 1024 * 1024; // packed: a bigger workbook is the server's to read
 const ID_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
-const files = new Map(); // id -> { meta, bytes, fmt, source, cache, version }
+const files = new Map(); // id -> { meta, bytes, fmt, source, cache, version, book, grid } (book/grid: workbooks)
 let ready = null;
 
 /** An answer the server would give as an error: { info: {code, message, …}, status }. */
@@ -70,9 +72,32 @@ function local(id) {
 
 // ------------------------------------------------------------------------------------------ the data
 
+/** The file read with its header row (a workbook's current sheet must be loaded: see prepare). */
+function read(f, header) {
+  if (f.fmt !== 'xlsx') return ingestText(f.bytes, f.fmt, header);
+  if (!f.grid) throw new Unsupported('a workbook that is not loaded');
+  return ingestGrid(f.grid, header);
+}
+
 function source(f) {
-  if (!f.source) f.source = ingestText(f.bytes, f.fmt, f.meta.header_row).table;
+  if (!f.source) f.source = read(f, f.meta.header_row).table;
   return f.source;
+}
+
+/** A workbook's sheets are unpacked when it is opened; after the app restarts, the first time it is used. */
+async function prepare(f) {
+  if (f.fmt !== 'xlsx' || f.grid) return;
+  f.book = await openWorkbook(f.bytes);
+  f.grid = await f.book.grid(f.meta.sheet);
+}
+
+/** This file and every phone file its steps (or a request's steps) bring in, ready to use. */
+async function prepareAll(f, extra) {
+  await prepare(f);
+  const ids = new Set();
+  const scan = (v) => { if (Array.isArray(v)) v.forEach(scan); else if (v && typeof v === 'object') { if (v.op === 'merge') ids.add(v.other); if (v.op === 'stack') (v.others || []).forEach((x) => ids.add(x)); Object.values(v).forEach(scan); } };
+  scan(f.meta.steps); scan(extra);
+  for (const id of ids) { const o = local(id); if (o) await prepare(o); }
 }
 
 /** Another phone file's table, for Merge and Stack; a file that isn't on the phone is the server's to find. */
@@ -125,7 +150,7 @@ function saveSteps(f, raw, params) {
 }
 
 function reingest(f, header) {
-  const { table, headerRow } = ingestText(f.bytes, f.fmt, header);
+  const { table, headerRow } = read(f, header);
   f.source = table;
   f.cache = new Map();
   f.version = (f.version || 0) + 1;
@@ -163,7 +188,7 @@ function handle(f, rest, method, body, params) {
       }
       return { rows: p };
     }
-    case 'GET top': return { rows: topRows(f.bytes, f.fmt, 20), header_row: f.meta.header_row ?? 0 };
+    case 'GET top': return { rows: f.fmt === 'xlsx' ? gridTop(f.grid, 20) : topRows(f.bytes, f.fmt, 20), header_row: f.meta.header_row ?? 0 };
     case 'PUT header': {
       if (!body || typeof body !== 'object' || Array.isArray(body)) fail('invalid_steps', 'Send a JSON object.');
       if (!('row' in body)) fail('bad_file', 'Choose the row that holds the headers.');
@@ -172,8 +197,25 @@ function handle(f, rest, method, body, params) {
       const t = reingest(f, row); // first: it replaces f.meta
       return { file: f.meta, preview: page(t, params) };
     }
-    case 'PUT sheet': fail('bad_file', 'Only .xlsx and .xls files have sheets.'); break;
-    case 'GET sheets': fail('bad_file', 'Only a workbook (.xlsx or .xls) has sheets to split into files.'); break;
+    case 'PUT sheet': {
+      if (f.fmt !== 'xlsx') fail('bad_file', 'Only .xlsx and .xls files have sheets.');
+      const sheet = body && typeof body === 'object' && !Array.isArray(body) ? body.sheet : undefined;
+      if (typeof sheet !== 'string' || !sheet) fail('bad_file', 'Choose a sheet.');
+      if (!f.meta.sheets.includes(sheet)) fail('bad_file', `There's no sheet called '${sheet}'.`);
+      const grid = f.book.loaded(sheet) ?? fail('error', 'sheet not loaded'); // dispatch loads it first
+      const { table, headerRow } = ingestGrid(grid, 'auto');
+      f.grid = grid;
+      f.source = table;
+      f.cache = new Map();
+      f.version = (f.version || 0) + 1;
+      f.meta = { ...f.meta, sheet, header_row: headerRow, rows: table.columns[0]?.length || 0, columns: table.names, steps: [] };
+      save(f);
+      return { file: f.meta, preview: page(table, params) };
+    }
+    case 'GET sheets': {
+      if (f.fmt !== 'xlsx') fail('bad_file', 'Only a workbook (.xlsx or .xls) has sheets to split into files.');
+      return { sheets: f.meta.sheets.map((name) => ({ name, ...sheetSize(f.book.loaded(name)) })) };
+    }
     case 'PUT steps': {
       if (!body || typeof body !== 'object' || Array.isArray(body)) fail('invalid_steps', 'Send a JSON object.');
       return saveSteps(f, body.steps ?? [], params);
@@ -228,20 +270,32 @@ export async function dispatch(msg) {
       case 'request': {
         const f = local(msg.id);
         if (!f) return { missing: true };
+        await prepareAll(f, msg.body);
+        if (f.fmt === 'xlsx' && msg.rest === 'sheets') for (const name of f.meta.sheets) await f.book.grid(name);
+        if (f.fmt === 'xlsx' && msg.rest === 'sheet' && f.meta.sheets.includes(msg.body?.sheet)) await f.book.grid(msg.body.sheet);
         return { value: handle(f, msg.rest, msg.method, msg.body, new URLSearchParams(msg.query)) };
       }
       case 'open': {
         const fmt = localFormat(msg.name || '');
         if (!fmt) return { server: 'format' };
         const bytes = msg.bytes;
-        const { table, headerRow } = ingestText(bytes, fmt, 'auto');
+        let book = null; let grid = null; let sheets = []; let sheet = null;
+        if (fmt === 'xlsx') {
+          checkWorkbook(bytes);
+          if (bytes.length > MAX_WORKBOOK_BYTES) return { server: 'big workbook' };
+          book = await openWorkbook(bytes);
+          sheets = book.sheets;
+          [sheet] = sheets;
+          grid = await book.grid(sheet);
+        }
+        const { table, headerRow } = fmt === 'xlsx' ? ingestGrid(grid, 'auto') : ingestText(bytes, fmt, 'auto');
         const now = Date.now();
         const meta = {
           id: newId(),
           filename: (msg.name || 'data.csv').split(/[\\/]/).pop().slice(0, 255),
           format: fmt,
-          sheets: [],
-          sheet: null,
+          sheets,
+          sheet,
           header_row: headerRow,
           rows: table.columns[0]?.length || 0,
           columns: table.names,
@@ -249,7 +303,7 @@ export async function dispatch(msg) {
           created_at: isoNow(now),
           expires_at: isoNow(now + LIMITS.RETENTION_MINUTES * 60_000),
         };
-        const f = { meta, bytes, fmt, source: table, cache: new Map() };
+        const f = { meta, bytes, fmt, source: table, cache: new Map(), book, grid };
         files.set(meta.id, f);
         save(f);
         return { value: { file: meta, preview: preview(table, LIMITS.PREVIEW_ROWS) } };
@@ -257,6 +311,7 @@ export async function dispatch(msg) {
       case 'export': {
         const f = local(msg.id);
         if (!f) return { missing: true };
+        await prepareAll(f);
         const decimals = f.meta.steps.some((s) => s.op === 'pivot') ? 2 : null; // pivot results: 1250.50, as the app shows them
         const { blob, ext } = await exportTable(result(f, f.meta.steps), msg.format, { columns: msg.columns, decimals });
         return { value: { blob, name: `${stem(f.meta.filename)}-gridglass.${ext}` } };

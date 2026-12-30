@@ -97,6 +97,9 @@ function moveToServer(id) {
     form.append('file', new Blob([f.bytes]), f.meta.filename);
     const up = await send(`${apiBase}/files`, { method: 'POST', body: form });
     let meta = up.file;
+    if (f.meta.sheet && meta.sheet !== f.meta.sheet) { // a workbook opened on another sheet
+      meta = (await send(`${apiBase}/files/${meta.id}/sheet`, json('PUT', { sheet: f.meta.sheet }))).file;
+    }
     if (meta.header_row !== f.meta.header_row) {
       meta = (await send(`${apiBase}/files/${meta.id}/header`, json('PUT', { row: f.meta.header_row }))).file;
     }

@@ -1,5 +1,6 @@
 """Random CSV/TSV files full of what trips readers up: titles above the header, ₹ and Indian-grouped numbers,
-day-first and month-first dates, quotes, blank lines, BOMs, Windows-1252 bytes, odd separators."""
+day-first and month-first dates, quotes, blank lines, BOMs, Windows-1252 bytes, odd separators. And .xlsx
+workbooks written XML by hand: dates in every kind of format, shared and inline text, errors, blank margins."""
 import json
 import os
 import random
@@ -51,11 +52,92 @@ def q(s, sep):
     if random.random() < .15 or any(c in s for c in [sep, '"', "\n", "\r"]):
         return '"' + s.replace('"','""') + '"'
     return s
+# Number formats: (id, code or None for a built-in one). Dates, times, durations and plain numbers.
+XLSX_FORMATS = [(0, None), (0, None), (0, None), (2, None), (3, None), (14, None), (22, None), (20, None), (46, None),
+                (10, None), (164, "dd/mm/yyyy"), (165, "[h]:mm"), (166, "mmm-yy"), (167, '0.0"m"'), (168, "#,##0.00"),
+                (169, "yyyy-mm-dd hh:mm:ss.000"), (170, "[$-409]d-mmm-yy;@"), (171, "0;[Red]-0"), (172, "h:mm AM/PM")]
+
+
+def xlsx_value(kind, fmt_styles):
+    """One cell: (attributes, inner XML), or None for no cell."""
+    from xml.sax.saxutils import escape
+    r = random.random()
+    if r < .05: return None
+    if r < .08: return (f' s="{random.randrange(len(fmt_styles))}"', "")  # styled, empty
+    if r < .1: return (' t="e"', "<v>#N/A</v>")
+    if r < .12: return (' t="inlineStr"', f"<is><t>{escape(random.choice(words))}</t></is>")
+    if kind in ("num", "int", "money") and random.random() < .85:
+        x = random.choice([random.randint(-50, 5000), round(random.uniform(-1e4, 1e6), random.randint(0, 4)),
+                           random.uniform(-1, 1) * 10 ** random.randint(-8, 17), random.randint(0, 99999) / 100])
+        return (f' s="{random.choice([0, 0, 0, 3, 4, 9, 13, 14, 17])}"', f"<v>{repr(float(x)) if random.random() < .5 else x}</v>")
+    if kind == "date" and random.random() < .85:
+        x = random.choice([random.randint(1, 60000), round(random.uniform(0, 60000), random.randint(0, 9)),
+                           random.uniform(0, 1), random.randint(55, 62) + random.choice([0, .5])])
+        return (f' s="{random.choice([5, 6, 7, 8, 10, 11, 12, 15, 16, 18, 0])}"', f"<v>{x}</v>")
+    if kind == "bool" and random.random() < .7:
+        return (' t="b"', f"<v>{random.choice([0, 1])}</v>")
+    if random.random() < .1:
+        return (' t="str"', f"<f>A1</f><v>{escape(random.choice(words))}</v>")
+    return ("SHARED", cellv(kind))
+
+
+def make_xlsx(path):
+    from rawxlsx import write
+    styles = [i for i, _ in XLSX_FORMATS]
+    custom = {i: c for i, c in XLSX_FORMATS if c}
+    shared, index = [], {}
+    def text(v):
+        from xml.sax.saxutils import escape
+        if v not in index:
+            index[v] = len(shared)
+            body = escape(v).replace("\r", "_x000D_")
+            shared.append(f'<si><t xml:space="preserve">{body}</t></si>')
+        return index[v]
+    sheets = []
+    for k in range(random.choice([1, 1, 1, 2, 3])):
+        ncol = random.randint(1, 7)
+        kinds = [random.choice(["num", "date", "text", "bool", "int", "date", "money", "cat"]) for _ in range(ncol)]
+        top, left = random.choice([0, 0, 0, 1, 3]), random.choice([0, 0, 0, 1, 2])
+        cells, r = [], top
+        if random.random() < .25:
+            for _ in range(random.randint(1, 2)):
+                cells.append((r, left, ' t="s"', f"<v>{text(random.choice(['Sales report', 'Generated 2026-03-05', 'Total']))}</v>"))
+                r += 1 + random.choice([0, 0, 1])
+        if random.random() < .9:
+            for c in range(ncol):
+                h = random.choice(["Name", "Amount", "Date", "City", "", "Name", "Qty ", "Total", "Price (₹)", "When"])
+                if h or random.random() < .5:
+                    cells.append((r, left + c, ' t="s"', f"<v>{text(h)}</v>"))
+            r += 1
+        nrow = random.randint(0, 40) if random.random() < .9 else random.randint(100, 800)
+        if k == 0 and random.random() < .03:
+            nrow, cells = 0, []
+        for _ in range(nrow):
+            if random.random() < .04:
+                r += 1
+                continue
+            for c, kind in enumerate(kinds):
+                v = xlsx_value(kind if random.random() > .04 else random.choice(["num", "date", "text"]), styles)
+                if v is None:
+                    continue
+                attrs, inner = v
+                if attrs == "SHARED":
+                    attrs, inner = ' t="s"', f"<v>{text(inner)}</v>"
+                cells.append((r, left + c, attrs, inner))
+            r += 1
+        sheets.append((random.choice(["Sheet1", "Data", "Q1 & Q2", "नाम"]) + str(k), cells))
+    write(path, sheets, numfmts=custom, xfs=styles, shared=shared, date1904=random.random() < .1)
+
+
 def make_cases(folder, n, seed):
     """Write n random CSV/TSV files as <folder>/NNNNN.bin, with NNNNN.json holding the extension."""
     random.seed(seed)
     os.makedirs(folder, exist_ok=True)
     for i in range(n):
+        if random.random() < .25:
+            make_xlsx(os.path.join(folder, f"{i:05d}.bin"))
+            json.dump({"ext": "xlsx"}, open(os.path.join(folder, f"{i:05d}.json"), "w"))
+            continue
         sep = random.choice([",",",",",",";","\t","|"])
         ncol = random.randint(1,7)
         kinds = [random.choice(["num","date","text","bool","int","num","date","money","cat"]) for _ in range(ncol)]

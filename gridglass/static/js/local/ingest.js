@@ -18,10 +18,20 @@ export class IngestError extends Error {
   }
 }
 
-/** The formats the phone reads itself. Everything else goes to the server. */
+/** The formats the phone reads itself. Everything else (.xls, JSON) goes to the server. */
 export function localFormat(filename) {
   const ext = (filename.match(/\.([^./\\]+)$/) || [])[1]?.toLowerCase() || '';
-  return { csv: 'csv', txt: 'csv', tsv: 'tsv' }[ext] || null;
+  return { csv: 'csv', txt: 'csv', tsv: 'tsv', xlsx: 'xlsx', xlsm: 'xlsx' }[ext] || null;
+}
+
+/** io.detect_format for .xlsx: it must be a zip. */
+export function checkWorkbook(bytes) {
+  let blank = true;
+  for (const b of bytes.subarray(0, SAMPLE)) if (![0x20, 0x09, 0x0a, 0x0d, 0x0b, 0x0c].includes(b)) { blank = false; break; }
+  if (blank) throw new IngestError('This file is empty.');
+  if (!(bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04)) {
+    throw new IngestError("This doesn't look like a real .xlsx spreadsheet.");
+  }
 }
 
 /** io.detect_format for CSV/TSV. */
@@ -101,6 +111,49 @@ export function ingestText(bytes, fmt, header = 'auto') {
   if (!names.length) throw new IngestError('This file has no columns.');
   const table = inferTypes({ names, types: names.map(() => 'text'), columns: raw.columns });
   return { table, headerRow, sep };
+}
+
+/**
+ * io.ingest for one sheet of a workbook, from its grid of text cells (xlsxread.js): { table, headerRow }.
+ * io._with_header: the header row's cells name the columns; above it is dropped; a column with no name and
+ * nothing in it is the margin around a titled table; blank rows go.
+ */
+export function ingestGrid(grid, header = 'auto') {
+  const top = grid.rows.slice(0, TOP_ROWS);
+  const headerRow = resolveHeader(header, top);
+  let names; let body; let keep;
+  if (headerRow === null) {
+    names = new Array(grid.width).fill('');
+    body = grid.rows;
+    keep = names.map((_, i) => i);
+  } else {
+    names = grid.rows.length ? grid.rows[headerRow].map((v) => (v === null ? '' : v)) : new Array(grid.width).fill('');
+    body = grid.rows.slice(headerRow + 1);
+    keep = names.map((_, i) => i).filter((i) => pyStrip(names[i]) || body.some((r) => r[i] !== null));
+  }
+  const rows = body.filter((r) => keep.some((i) => r[i] !== null));
+  const clean = cleanNames(keep.map((i) => names[i]));
+  if (!clean.length) throw new IngestError('This file has no columns.');
+  const columns = keep.map((i) => rows.map((r) => r[i]));
+  const table = inferTypes({ names: clean, types: clean.map(() => 'text'), columns });
+  return { table, headerRow };
+}
+
+/** io.workbook_tables for one sheet: its rows and columns as it would open (header row found automatically). */
+export function sheetSize(grid) {
+  if (!grid.width || !grid.rows.length) return { rows: 0, columns: 0 };
+  try {
+    const { table } = ingestGrid(grid, 'auto');
+    return { rows: table.columns[0]?.length || 0, columns: table.names.length };
+  } catch (err) {
+    if (err instanceof IngestError) return { rows: 0, columns: 0 };
+    throw err;
+  }
+}
+
+/** io.top_rows for a sheet. */
+export function gridTop(grid, n = 20) {
+  return grid.rows.slice(0, n).map((row) => row.map((v) => (v === null || !pyStrip(v) ? null : v)));
 }
 
 /** io.top_rows: the first rows exactly as in the file, blanks as null. */
