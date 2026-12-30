@@ -198,3 +198,34 @@ def test_filter_values_and_column_stats_on_the_phone(phone, tmp_path):
     rows = list(csv.reader(io.StringIO(ORDERS)))
     expect(page.locator("#pv")).to_contain_text(rows[1][1])
     assert phone.server_calls == []
+
+
+ENGINE_MODE = "async () => (await import('/static/js/local/shim.js')).engineMode"
+
+
+def test_a_big_file_is_read_in_the_background(phone, tmp_path):
+    page = on_phone(phone).open("/")
+    rows = "\n".join(f"{i},Customer {i % 900},{(i * 7919) % 100000 / 100},2026-{1 + i % 12:02d}-{1 + i % 28:02d}"
+                     for i in range(150_000))
+    open_csv(page, tmp_path, text="Order,Customer,Amount,Date\n" + rows, name="big.csv", tool="pivot")
+    assert page.evaluate(ENGINE_MODE) == "worker"
+    expect(page.locator("body")).to_contain_text("1,50,000 rows")
+    # The screen keeps drawing while the phone works out a pivot of every customer.
+    page.evaluate("""() => { window.__frames = 0; const tick = () => { window.__frames++; requestAnimationFrame(tick); };
+                             requestAnimationFrame(tick); }""")
+    page.click('[data-col-none="rows"]')
+    page.click('[data-field="rows"] [data-col="Customer"]')
+    apply(page)
+    expect(page.locator(".done h1")).to_have_text("Pivot table ready — 901 rows")  # 900 customers + Grand Total
+    assert page.evaluate("window.__frames") > 5
+    assert phone.server_calls == []
+
+
+def test_without_workers_the_engine_runs_in_the_page(phone, tmp_path):
+    phone.ctx.add_init_script("delete window.Worker;")
+    page = on_phone(phone).open("/")
+    open_csv(page, tmp_path)
+    assert page.evaluate(ENGINE_MODE) == "page"
+    apply(page)
+    expect(page.locator(".done h1")).to_have_text("1 duplicate row removed")
+    assert phone.server_calls == []
