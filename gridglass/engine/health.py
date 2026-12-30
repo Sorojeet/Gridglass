@@ -121,7 +121,7 @@ def _variant_examples(lf: pl.LazyFrame, c: str) -> list[list[str]]:
     key = pl.col(c).str.strip_chars().str.to_lowercase()
     groups = (lf.select(pl.col(c)).drop_nulls().unique()
               .group_by(key.alias("_k")).agg(pl.col(c).sort().alias("v"), pl.len().alias("n"))
-              .filter(pl.col("n") > 1).sort("n", descending=True).head(EXAMPLES).collect())
+              .filter(pl.col("n") > 1).sort(["n", "_k"], descending=[True, False]).head(EXAMPLES).collect())  # ties: A to Z
     return [vals[:4] for vals in groups.get_column("v").to_list()]
 
 

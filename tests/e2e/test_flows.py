@@ -365,9 +365,13 @@ def test_screens_glide_forward_and_back(phone):
     page.click('a[aria-label="Back"]')
     expect(page.locator(".tool-card").first).to_be_visible()
     assert page.evaluate("document.documentElement.dataset.nav") == "back"
-    page.click('[data-action="theme"]')                          # colours glide, then the helper class goes away
-    assert page.evaluate("document.documentElement.classList.contains('theming')")
-    expect(page.locator("html")).not_to_have_class(re.compile("theming"))
+    # Light and dark: one cross-fade of the whole screen, not thousands of colour animations.
+    before = page.evaluate("document.documentElement.dataset.theme")
+    page.click('[data-action="theme"]')
+    assert page.evaluate("document.documentElement.classList.contains('theme-fade')")
+    assert page.evaluate("document.getAnimations().filter((a) => a.effect?.target?.tagName === 'TD').length") == 0
+    expect(page.locator("html")).not_to_have_class(re.compile("theme-fade"))
+    assert page.evaluate("document.documentElement.dataset.theme") != before
 
 
 def test_fields_that_appear_unfold(phone):
@@ -637,7 +641,7 @@ def test_dark_mode_follows_phone_then_remembers_choice(make_phone):
     page = phone.open("/")
     assert page.evaluate("document.documentElement.dataset.theme") == "dark"
     page.click('[data-action="theme"]')
-    assert page.evaluate("document.documentElement.dataset.theme") == "light"
+    expect(page.locator("html")).to_have_attribute("data-theme", "light")  # after a short fade
     page.reload()
     assert page.evaluate("document.documentElement.dataset.theme") == "light"
     expect(page.locator('[data-action="theme"]')).to_have_attribute("aria-label", "Switch to dark mode")

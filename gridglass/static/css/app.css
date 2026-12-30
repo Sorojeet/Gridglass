@@ -688,15 +688,15 @@ main[data-screen="create"] .action-bar .btn-link { align-self: center; }
   summary { transition: color 0.2s ease; }
   a { transition: color 0.15s ease; }
 
-  /* Changing between light and dark: colours glide for a moment. */
-  :root.theming, :root.theming *, :root.theming *::before, :root.theming *::after {
-    transition: background-color 0.35s ease, color 0.35s ease, border-color 0.35s ease, fill 0.35s ease, stroke 0.35s ease, box-shadow 0.35s ease !important;
-  }
+  /* Changing between light and dark: the new colours fade in over a picture of the old ones (setTheme). */
+  :root.theme-fade::view-transition-old(root) { animation: none; mix-blend-mode: normal; }
+  :root.theme-fade::view-transition-new(root) { animation: theme-in 0.3s ease both; mix-blend-mode: normal; }
   .chip:active, .col-chip:active, .seg button:active { transform: scale(0.96); }
 }
 
 @keyframes rise-in { from { opacity: 0; transform: translateY(14px); } }
 @keyframes screen-out { to { opacity: 0; } }
+@keyframes theme-in { from { opacity: 0; } }
 @keyframes screen-in { from { opacity: 0; } }
 @keyframes back-in { from { opacity: 0; transform: translateX(-16px); } }
 @keyframes unfold { from { opacity: 0; transform: translateY(-8px); } }
