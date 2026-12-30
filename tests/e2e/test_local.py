@@ -99,10 +99,7 @@ def test_a_tool_only_the_server_has_moves_the_file_there(phone, tmp_path):
     [meta] = page.evaluate(KEPT_ON_PHONE)
     local_id = meta["id"]
     assert phone.server_calls == []
-    page.goto(phone.base + "/#/tool/sort_rows")
-    page.wait_for_selector("#pv table")
-    page.click('[data-action="check"]')                   # the data check isn't on the phone
-    expect(page.locator("#health")).to_contain_text("Looked at all 4 rows")
+    download(page, "pdf")                                 # PDF isn't made on the phone
     uploads = [c for c in phone.server_calls if c.startswith("POST") and c.endswith("/api/v1/files")]
     assert len(uploads) == 1                              # moved once, with its steps
     assert page.evaluate("sessionStorage.getItem('gg.file')") == local_id  # the app still knows it by one id
@@ -137,17 +134,29 @@ def test_pivot_and_merge_stay_on_the_phone(phone, tmp_path):
     assert phone.server_calls == []
 
 
-def test_excel_files_go_to_the_server(phone, tmp_path):
-    phone = on_phone(phone)
-    page = phone.open("/#/tool/trim")
+def test_excel_and_the_data_check_stay_on_the_phone(phone, tmp_path):
+    page = on_phone(phone).open("/#/tool/trim")
     wb = openpyxl.Workbook()
-    wb.active.append(["Name", "City"])
-    wb.active.append(["Asha", " Pune "])
+    wb.active.title = "Notes"
+    wb.active.append(["nothing here"])
+    ws = wb.create_sheet("People")
+    ws.append(["Staff list"])
+    ws.append([])
+    ws.append(["Name", "City", "Joined", "Salary"])
+    ws.append(["Asha", " Pune ", __import__("datetime").date(2024, 4, 1), 52000])
+    ws.append(["Ravi", "pune", __import__("datetime").date(2023, 11, 15), 61000.5])
+    ws.append(["Asha", " Pune ", __import__("datetime").date(2024, 4, 1), 52000])
     wb.save(tmp_path / "people.xlsx")
     page.set_input_files("#file", str(tmp_path / "people.xlsx"))
     page.wait_for_selector("#pv table")
-    assert any(c.startswith("POST") for c in phone.server_calls)
-    assert page.evaluate(KEPT_ON_PHONE) == []
+    page.select_option("#sheet", "People")                # the second sheet: its title row is skipped
+    expect(page.locator("#pv thead")).to_contain_text("Joined")
+    expect(page.locator("#pv tbody")).to_contain_text("2024-04-01")
+    page.click('[data-action="check"]')                   # the data check, on the phone too
+    expect(page.locator("#health")).to_contain_text("Looked at all 3 rows")
+    expect(page.locator("#health")).to_contain_text("1 row is an exact copy of another row.")
+    assert phone.server_calls == []
+    assert [m["sheet"] for m in page.evaluate(KEPT_ON_PHONE)] == ["People"]
 
 
 def test_file_on_the_phone_survives_a_restart(phone, tmp_path):

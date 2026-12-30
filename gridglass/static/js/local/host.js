@@ -3,6 +3,7 @@
 // the page itself if a worker can't start. shim.js talks to it with plain messages: dispatch(message).
 import { IngestError, Unsupported, checkWorkbook, gridTop, ingestGrid, ingestText, localFormat, sheetSize, topRows } from './ingest.js';
 import { openWorkbook } from './xlsxread.js';
+import { check } from './health.js';
 import { StepError, build, matchedRows, normalize } from './steps.js';
 import { ExportError, distinctValues, exportTable, preview, profile } from './engine.js';
 
@@ -176,6 +177,7 @@ function handle(f, rest, method, body, params) {
       return out;
     }
     case 'GET columns': return { columns: profile(result(f, savedSteps(f, params))) };
+    case 'GET health': return check(result(f, savedSteps(f, params)));
     case 'GET values': {
       let limit = Number.parseInt(params.get('limit') ?? 200, 10);
       limit = Number.isNaN(limit) ? 200 : Math.max(1, Math.min(limit, 500));

@@ -366,7 +366,8 @@ def reference(folder: str, seed: int) -> dict:
             parsed = parse_steps(steps)
             r = build(open_source(src), parsed, resolve=resolve)
             col = random.choice(r.collect_schema().names())
-            res.update(normalized=[s.model_dump(mode="json") for s in parsed], preview=preview(r, 100000),
+            from gridglass.engine.health import check
+            res.update(normalized=[s.model_dump(mode="json") for s in parsed], preview=preview(r, 100000), health=check(r),
                        page=preview(r, 7, 3), profile=profile(r), values_col=col, values=distinct_values(r, col, None, 5))
             if parsed[-1].op == "update_rows":
                 before = build(open_source(src), parsed[:-1], resolve=resolve)

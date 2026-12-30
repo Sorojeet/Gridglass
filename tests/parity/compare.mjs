@@ -11,6 +11,7 @@ const { openWorkbook } = await import(`${lib}/xlsxread.js`);
 const { normalize, build, matchedRows, StepError } = await import(`${lib}/steps.js`);
 const { preview, profile, distinctValues, exportTable } = await import(`${lib}/engine.js`);
 const { cell } = await import(`${lib}/table.js`);
+const { check } = await import(`${lib}/health.js`);
 
 const folder = process.argv[2];
 const ref = JSON.parse(fs.readFileSync(path.join(folder, 'reference.json'), 'utf8'));
@@ -76,7 +77,7 @@ for (const [cid, want] of Object.entries(ref)) {
   try {
     const steps = want.steps.map(normalize);
     const r = build(table, steps, resolve);
-    Object.assign(got, { normalized: steps, preview: preview(r, 100000), page: preview(r, 7, 3), profile: profile(r) });
+    Object.assign(got, { normalized: steps, preview: preview(r, 100000), page: preview(r, 7, 3), profile: profile(r), health: check(r) });
     if (want.values_col !== undefined) got.values = distinctValues(r, want.values_col, null, 5);
     if (steps[steps.length - 1].op === 'update_rows') got.matched = matchedRows(table, steps, resolve);
     const decimals = steps.some((s) => s.op === 'pivot') ? 2 : null;
@@ -92,7 +93,7 @@ for (const [cid, want] of Object.entries(ref)) {
     else got.crash = String(e.stack).slice(0, 200);
   }
   if (want.crash) { report.same += 1; continue; }
-  const keys = ['normalized', 'preview', 'page', 'profile', 'values', 'matched', 'csv', 'json', 'error', 'crash'];
+  const keys = ['normalized', 'preview', 'page', 'profile', 'health', 'values', 'matched', 'csv', 'json', 'error', 'crash'];
   if (!keys.some((k) => differ(cid, k, want[k], got[k]))) report.same += 1;
 }
 fs.writeFileSync(path.join(folder, 'report.json'), JSON.stringify(report, null, 1));

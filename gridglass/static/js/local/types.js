@@ -16,7 +16,7 @@ const LONG_WHOLE_PART = re(`^-?${D}{${MAX_NUMBER_DIGITS + 1},}`);
 const CURRENCY = re('^(-?)\\s*(?:rs\\.?|inr|[₹$€£¥])\\s*', 'i');
 const WHOLE = `(${D}+|${D}{1,3}(,${D}{3})+|${D}{1,2}(,${D}{2})*,${D}{3})`;
 const NUM_INT = re(`^-?${WHOLE}$`);
-const NUM_FLOAT = re(`^-?(${WHOLE}(\\.${D}*)?|\\.${D}+)$`);
+export const NUM_FLOAT = re(`^-?(${WHOLE}(\\.${D}*)?|\\.${D}+)$`);
 const PARENS = re('^\\((.*)\\)$', 's');
 const MONTH = re('(?<![\\p{L}\\p{N}_\\p{M}])(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?', 'gi');
 const SEPARATORS = re('[\\s./,-]+', 'g');
@@ -148,10 +148,10 @@ export function parseStamp(text) {
 const ORDER = ['int', 'float', 'date', 'datetime', 'bool', 'nint', 'nfloat', 'dmy', 'mdy'];
 const PLAIN = new Set(['int', 'float', 'date', 'datetime', 'bool']);
 
-function numberText(s) {
+export function numberText(s) {
   return s.replace(PARENS, '-$1').replace(CURRENCY, '$1').replace(/\s*\/-$/u, '');
 }
-const plainNumber = (t) => t.replaceAll(',', '');
+export const plainNumber = (t) => t.replaceAll(',', '');
 function dateText(s) {
   return s.replace(MONTH, '$1').replace(SEPARATORS, '-').replace(/^-+|-+$/g, '');
 }
