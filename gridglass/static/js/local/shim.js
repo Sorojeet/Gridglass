@@ -155,6 +155,7 @@ async function withServerIds(value) {
  */
 export async function routeApi(path, method = 'GET', body = undefined) {
   if (!enabled) return { path, body };
+  if (body === undefined && !path.startsWith('/files')) return { path, body }; // settings…: no file in it, no need to wait
   await ready;
   const url = new URL(path, 'https://x');
   const m = /^\/files\/([A-Za-z0-9_-]{22})(?:\/(.*))?$/.exec(url.pathname);
