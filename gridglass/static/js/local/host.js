@@ -5,7 +5,7 @@ import { IngestError, Unsupported, checkWorkbook, gridTop, ingestGrid, ingestTex
 import { openWorkbook } from './xlsxread.js';
 import { check } from './health.js';
 import { StepError, build, matchedRows, normalize } from './steps.js';
-import { ExportError, distinctValues, exportTable, preview, profile } from './engine.js';
+import { ExportError, distinctValues, exportTable, preview, profile, summary } from './engine.js';
 
 export const LIMITS = { PREVIEW_ROWS: 200, PAGE_ROWS: 1000, BROWSE_MAX_ROWS: 10_000, EDIT_ROWS: 1000, MAX_STEPS: 200, RETENTION_MINUTES: 60 };
 const STATUS = { invalid_steps: 400, bad_file: 400, step_failed: 422, export_failed: 422, error: 422, too_many_rows: 422 };
@@ -175,6 +175,10 @@ function handle(f, rest, method, body, params) {
       const out = { preview: page(result(f, steps), params) };
       if (steps.length && steps[steps.length - 1].op === 'update_rows') out.matched = matchedRows(source(f), steps, resolve);
       return out;
+    }
+    case 'POST summary': {
+      const raw = body && typeof body === 'object' && !Array.isArray(body) ? (body.steps ?? f.meta.steps) : fail('invalid_steps', 'Send a JSON object.');
+      return { columns: summary(result(f, parseSteps(raw))) };
     }
     case 'GET columns': return { columns: profile(result(f, savedSteps(f, params))) };
     case 'GET health': return check(result(f, savedSteps(f, params)));

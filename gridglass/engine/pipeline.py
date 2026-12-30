@@ -9,6 +9,7 @@ from typing import Any, Callable
 
 import polars as pl
 
+from .ordered import ORDERED
 from .dtypes import friendly_dtype
 from .errors import ColumnError, GridglassError, StepError
 from .steps import SOURCES, Step, parse_steps
@@ -45,7 +46,7 @@ def run(source: str | Path, raw_steps: Any, max_steps: int = 200) -> pl.LazyFram
 
 def collect(lf: pl.LazyFrame) -> pl.DataFrame:
     try:
-        return lf.collect()
+        return lf.collect(optimizations=ORDERED)
     except pl.exceptions.PolarsError as exc:
         raise GridglassError(f"Couldn't process the file: {_short(exc)}") from None
 
@@ -113,6 +114,69 @@ def profile(lf: pl.LazyFrame, sample: int = 3) -> list[dict[str, Any]]:
             "blanks": stats[f"__b{i}"],
             "distinct": stats[f"__u{i}"],
             "examples": [_cell(v) for v in examples[i]],
+        }
+        for i, n in enumerate(names)
+    ]
+
+
+BARS = 8
+
+
+def summary(lf: pl.LazyFrame) -> list[dict[str, Any]]:
+    """What each column holds, over every row, for the preview's column summaries.
+
+    blanks; distinct values (blanks not counted); min and max of numbers and dates; and bars: how many
+    values fall in each of 8 equal ranges (numbers, dates), or how often each value appears (up to 8
+    different texts or yes/no values), most common first. No bars when there is nothing to compare.
+    """
+    schema = lf.collect_schema()
+    names = list(schema.names())
+    if not names:
+        return []
+
+    def kind(n: str) -> str:
+        t = schema[n]
+        if t.is_float():
+            return "float"
+        if t.is_integer() or t in (pl.Date, pl.Datetime):
+            return "exact"
+        return "text" if t in (pl.String, pl.Boolean) else "other"
+
+    def values(n: str) -> pl.Expr:
+        x = pl.col(n).drop_nulls()
+        return x.filter(x.is_finite()) + 0.0 if kind(n) == "float" else x  # (+ 0.0: no "-0")
+
+    exprs = [pl.len().alias("rows")]
+    for i, n in enumerate(names):
+        exprs += [pl.col(n).null_count().alias(f"b{i}"), pl.col(n).drop_nulls().n_unique().alias(f"u{i}")]
+        if kind(n) in ("float", "exact"):
+            exprs += [values(n).min().alias(f"lo{i}"), values(n).max().alias(f"hi{i}")]
+            exprs += [values(n).to_physical().cast(pl.Float64).min().alias(f"plo{i}"),
+                      values(n).to_physical().cast(pl.Float64).max().alias(f"phi{i}")]
+    got = collect(lf.select(exprs)).row(0, named=True)
+
+    exprs = []
+    for i, n in enumerate(names):
+        lo, hi = got.get(f"plo{i}"), got.get(f"phi{i}")
+        if lo is not None and hi > lo:
+            scale = BARS / (hi - lo)
+            if scale and math.isfinite(scale):
+                at = ((values(n).to_physical().cast(pl.Float64) - lo) * scale).floor().clip(0, BARS - 1)
+                exprs.append(pl.concat_list([(at == b).sum() for b in range(BARS)]).alias(f"bars{i}"))
+        elif kind(n) == "text" and 2 <= got[f"u{i}"] <= BARS:
+            counts = pl.col(n).drop_nulls().value_counts(sort=True).struct.field("count")
+            exprs.append(counts.implode().alias(f"bars{i}"))
+    bars = collect(lf.select(exprs)).row(0, named=True) if exprs else {}
+    return [
+        {
+            "name": n,
+            "type": friendly_dtype(schema[n]),
+            "rows": got["rows"],
+            "blanks": got[f"b{i}"],
+            "distinct": got[f"u{i}"],
+            "min": _cell(got.get(f"lo{i}")),
+            "max": _cell(got.get(f"hi{i}")),
+            "bars": list(bars.get(f"bars{i}") or []),
         }
         for i, n in enumerate(names)
     ]

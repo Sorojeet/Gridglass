@@ -14,6 +14,7 @@ from typing import Annotated, Any, Callable, ClassVar, Literal, Union, get_args
 import polars as pl
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, model_validator
 
+from .ordered import ORDERED
 from .errors import ColumnError
 from .dtypes import clean_number, coerce, friendly_dtype, is_text
 
@@ -437,8 +438,8 @@ class UpdateRows(Step):
     def matched(self, lf: pl.LazyFrame, schema: pl.Schema) -> int:
         """How many rows the conditions pick (shown before the update is applied)."""
         need(schema, [c.column for c in self.conditions])
-        return int(lf.select(self.where(schema).sum()).collect().item() or 0) if self.conditions else int(
-            lf.select(pl.len()).collect().item())
+        return int(lf.select(self.where(schema).sum()).collect(optimizations=ORDERED).item() or 0) if self.conditions else int(
+            lf.select(pl.len()).collect(optimizations=ORDERED).item())
 
 
 _KIND = {"integer": "whole number", "decimal": "number", "date": "date", "datetime": "date and time",
@@ -1089,7 +1090,7 @@ class Pivot(Step):
 
         Each page has its own Grand Total and sort order, like a spreadsheet's report filter pages.
         """
-        df = lf.collect()
+        df = lf.collect(optimizations=ORDERED)
         p = pl.col(self.pages)
         page = (pl.when(p.is_null() | (p.cast(pl.String).str.strip_chars() == "")).then(pl.lit(self.BLANK))
                 .otherwise(p.cast(pl.String)))
@@ -1101,10 +1102,10 @@ class Pivot(Step):
         parts = []
         for key in values.unique().sort(nulls_last=True).to_list():
             rows = df.filter(p.is_null() if key is None else p == key)
-            part = self._one(rows.lazy(), aggs, names).collect()
+            part = self._one(rows.lazy(), aggs, names).collect(optimizations=ORDERED)
             parts.append(part.select(pl.lit(rows.select(page.first()).item()).alias(self.pages), pl.all()))
         if not parts:  # nothing to show: the columns a page would have
-            empty = self._one(df.lazy(), aggs, names).collect()
+            empty = self._one(df.lazy(), aggs, names).collect(optimizations=ORDERED)
             return empty.select(pl.lit(None, pl.String).alias(self.pages), pl.all()).lazy()
         out = pl.concat(parts, how="diagonal_relaxed")  # a Columns value missing on one page is blank there
         totals = [c for c in out.columns if c == self.TOTAL_LABEL or c.endswith(f"{self.SEP}{self.TOTAL_LABEL}")]
@@ -1141,7 +1142,7 @@ class Pivot(Step):
         lf = lf.with_columns(pl.when(c.is_null() | (c.str.strip_chars() == "")).then(pl.lit(self.BLANK))
                              .when(c.is_in(self.rows)).then(c + " (2)")  # a value named like a Rows column
                              .otherwise(c).alias(self.columns))
-        long = _grouped(lf, keys, exprs).collect()
+        long = _grouped(lf, keys, exprs).collect(optimizations=ORDERED)
         n = long.get_column(self.columns).n_unique()
         if n * len(aggs) > self.max_columns:
             raise ColumnError(
@@ -1150,7 +1151,7 @@ class Pivot(Step):
             )
         wide = long.pivot(on=self.columns, index=self.rows, values=names,
                           aggregate_function="first", separator=self.SEP)
-        wide = self._sorted(wide.lazy(), lf, exprs, names).collect()
+        wide = self._sorted(wide.lazy(), lf, exprs, names).collect(optimizations=ORDERED)
         if not self.totals:
             return wide.lazy()
 
@@ -1161,14 +1162,14 @@ class Pivot(Step):
             raise ColumnError(f"There's already a column called {_q(taken)}, so the Grand Total column can't use "
                               "that name. Rename it first, or turn off Grand Total.")
         row_totals = (lf.group_by(self.rows, maintain_order=True).agg(exprs)
-                      .rename({n: total_name(n) for n in names}).collect())
+                      .rename({n: total_name(n) for n in names}).collect(optimizations=ORDERED))
         wide = wide.join(row_totals, on=self.rows, how="left", nulls_equal=True, maintain_order="left")
         tmp = "__gridglass_total__"
         bottom = (_grouped(lf, [self.columns], exprs)
-                  .with_columns(pl.lit(tmp).alias(tmp)).collect()
+                  .with_columns(pl.lit(tmp).alias(tmp)).collect(optimizations=ORDERED)
                   .pivot(on=self.columns, index=tmp, values=names, aggregate_function="first", separator=self.SEP)
                   .drop(tmp))
-        corner = lf.select(exprs).rename({n: total_name(n) for n in names}).collect()
+        corner = lf.select(exprs).rename({n: total_name(n) for n in names}).collect(optimizations=ORDERED)
         return self._with_total(wide.lazy(), pl.concat([bottom, corner], how="horizontal").lazy())
 
     def _with_total(self, out: pl.LazyFrame, total: pl.LazyFrame) -> pl.LazyFrame:
@@ -1227,11 +1228,11 @@ class Unpivot(Step):
 
         if self.header:
             need(schema, [self.header])
-        rows = lf.select(pl.len()).collect().item()
+        rows = lf.select(pl.len()).collect(optimizations=ORDERED).item()
         if rows > self.max_rows:
             raise ColumnError(f"Transpose makes one column for each row, so it works on up to {self.max_rows:,} rows; "
                               f"this has {rows:,}. Filter or keep fewer rows first.")
-        df = lf.collect()
+        df = lf.collect(optimizations=ORDERED)
         body = [c for c in df.columns if c != self.header]
         if not body:
             raise ColumnError("There's nothing to flip besides the header column.")

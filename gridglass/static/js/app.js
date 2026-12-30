@@ -3,6 +3,7 @@ import {
   toDraft, toStep,
 } from './tools.js';
 import { hrefFor, searchTools } from './search.js';
+import { focusColumns, fullScreen, prefs, setLook, toolbarHtml, wireFind, wireRows } from './preview.js';
 import { initRating, noteSuccess, openRating } from './rate.js';
 import { native, nativeReady, nativeTheme, receiveFiles, saveOnPhone, shareFromPhone } from './native.js';
 import { LocalError, enableLocal, openOnPhone, restoreIds, routeApi, routeExport } from './local/shim.js';
@@ -471,17 +472,54 @@ function renderHealth(panel, report) {
 /** After a pivot table, decimals show with exactly this many places (236.50), as the downloads do. */
 const PIVOT_DECIMALS = 2;
 
-function table(pv, decimals = null) {
-  if (!pv.columns.length) return '<p class="empty">No columns left.</p>';
-  const head = pv.columns.map((c) => `<th scope="col"><span>${esc(c.name)}</span><small>${esc(c.type)}</small></th>`).join('');
-  const fixed = pv.columns.map((c) => decimals !== null && c.type === 'decimal');
-  const show = (v, i) => (typeof v === 'boolean' ? (v ? 'true' : 'false') : fixed[i] && typeof v === 'number' ? v.toFixed(decimals) : v);
-  const body = pv.rows.length
-    ? pv.rows.map((r) => `<tr>${r.map((v, i) => (v === null
-      ? '<td class="null"><span class="sr-only">blank</span></td>'
-      : `<td title="${esc(show(v, i))}">${esc(show(v, i))}</td>`)).join('')}</tr>`).join('')
-    : `<tr><td class="empty" colspan="${pv.columns.length}">No rows match.</td></tr>`;
-  return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+/** How to draw these steps' result: two decimals after a pivot, the tool's column highlighted… */
+function rowLook(steps, step, pv) {
+  const sort = step?.op === 'sort_rows' ? Object.fromEntries(step.by.map((k) => [k.column, Boolean(k.descending)]))
+    : step?.op === 'select_rows' && step.order_by ? { [step.order_by]: Boolean(step.descending) } : {};
+  return {
+    decimals: steps.some((x) => x.op === 'pivot') ? PIVOT_DECIMALS : null,
+    focus: focusColumns(step, pv.columns, state.cols.map((c) => c.name)),
+    sort, cards: prefs.cards, types: prefs.summary || state.tool?.op === 'change_type',
+    summary: prefs.summary && !prefs.cards ? null : undefined,
+  };
+}
+
+let rows = null;   // the preview's rows on this screen (preview.js)
+let find = null;
+let onScreen = null; // { preview, steps (as shown), step }: to draw again when the look changes
+let summaries = { key: '', data: null };
+
+function drawPreview() {
+  if (!onScreen || !rows) return;
+  const { preview, steps, step } = onScreen;
+  const look = rowLook(steps, step, preview);
+  const key = JSON.stringify([state.file.id, state.file.sheet, state.file.header_row, steps]);
+  if (look.summary === null && summaries.key === key) look.summary = summaries.data;
+  rows.draw(preview, look);
+  find.run();
+  if (look.summary !== null || !preview.columns.length) return;
+  const mine = onScreen;
+  api(`/files/${state.file.id}/summary`, { method: 'POST', body: { steps } }).then(({ columns }) => {
+    summaries = { key, data: columns };
+    if (onScreen === mine) rows.fill(columns);
+  }).catch(() => { if (onScreen === mine) document.querySelectorAll('#pv .pv-sum-wait').forEach((el) => el.remove()); });
+}
+
+/** The preview's buttons: Table or Cards, summaries, find, full screen. */
+function wirePreview() {
+  const section = $('.preview');
+  const box = $('#pv');
+  onScreen = null;
+  rows = wireRows(box, $('#pv-foot'));
+  find = wireFind(section, box);
+  setLook(section, prefs.cards ? 'cards' : 'table');
+  section.addEventListener('click', (e) => {
+    const what = e.target.closest('[data-pv]')?.dataset.pv;
+    if (!what || what === 'next') return;
+    if (what === 'full') fullScreen(section, box);
+    else if (what === 'find') find.toggle();
+    else { setLook(section, what); drawPreview(); }
+  });
 }
 
 // ============================================================================ home
@@ -1329,7 +1367,10 @@ function renderOptions() {
           <button type="button" role="tab" id="tab-chart" aria-controls="chart-panel" aria-selected="${chart}" tabindex="${chart ? 0 : -1}">Chart</button>
         </div>` : ''}
         <span class="pill" id="pv-badge" aria-live="polite"></span></div>
-      <div class="table-wrap glass" id="pv" tabindex="0" aria-label="Preview table" ${pivot ? 'role="tabpanel" aria-labelledby="tab-table"' : ''} ${chart ? 'hidden' : ''}><div class="skeleton"></div></div>
+      <div class="pv-main" id="pv-main" ${chart ? 'hidden' : ''}>${toolbarHtml()}
+        <div class="pv-box">
+          <div class="table-wrap" id="pv" tabindex="0" aria-label="Preview. Press Enter to open a row." ${pivot ? 'role="tabpanel" aria-labelledby="tab-table"' : ''}><div class="skeleton"></div></div>
+          <div class="pv-foot" id="pv-foot" hidden></div></div></div>
       ${pivot ? `<div class="chart-panel glass" id="chart-panel" role="tabpanel" aria-labelledby="tab-chart" ${chart ? '' : 'hidden'}>
         <div class="chart-types">${seg('charttype', CHART_TYPES, state.chart.type, 'Chart type')}</div>
         <div class="chart-stick"><div class="chart" id="chart"></div></div>
@@ -1358,6 +1399,7 @@ function renderOptions() {
   $('[data-action="edit-rows"]')?.addEventListener('click', () => { createReturn = (state.alias ?? state.tool)?.op ?? null; }); // back here once saved
   $('#sheet')?.addEventListener('change', (e) => changeSheet(e.target.value));
   $('#pv-pager').addEventListener('click', onPager);
+  wirePreview();
   if (pivot) wireChart();
   if (t.convert || t.splitter) {
     if (t.convert) wireDownload(); else wireSplit();
@@ -2086,7 +2128,7 @@ function wireChart() {
       t.setAttribute('aria-selected', String(on));
       t.tabIndex = on ? 0 : -1;
     });
-    $('#pv').hidden = chart;
+    $('#pv-main').hidden = chart;
     $('#pv-pager').hidden = chart;
     $('#chart-panel').hidden = !chart;
     if (chart) renderChart();
@@ -2384,7 +2426,8 @@ async function showPreview(steps, step, hint = null) {
       return;
     }
     box.classList.remove('loading', 'error');
-    box.innerHTML = table(preview, steps.some((x) => x.op === 'pivot') ? PIVOT_DECIMALS : null);
+    onScreen = { preview, steps: shown, step: hint ? null : step };
+    drawPreview();
     state.pvData = hint ? null : preview;
     if (state.view === 'chart') renderChart();
     const diff = preview.total_rows - state.before;
@@ -2419,6 +2462,8 @@ async function showPreview(steps, step, hint = null) {
     note.textContent = '';
     note.classList.remove('needs'); // (its arrow would be left on its own)
     $('#pv-pager').innerHTML = '';
+    onScreen = null;
+    rows.clear();
     box.innerHTML = `<p class="form-error">${ui('alert')}<span>${esc(friendly(err))}</span></p>`;
     actNote({ text: friendly(err), kind: 'error' });
   }
@@ -2603,7 +2648,7 @@ async function togglePeek(e) {
   box.innerHTML = '<div class="skeleton"></div>';
   try {
     const { preview } = await api(`/files/${state.file.id}/preview?limit=${desktop.matches ? 50 : 20}`);
-    box.innerHTML = table(preview, state.file.steps.some((x) => x.op === 'pivot') ? PIVOT_DECIMALS : null);
+    wireRows(box).draw(preview, { decimals: state.file.steps.some((x) => x.op === 'pivot') ? PIVOT_DECIMALS : null });
     box.dataset.loaded = '1';
     note.textContent = preview.truncated ? `The first ${num(preview.rows.length)} of ${num(preview.total_rows)} rows. The download has them all.` : '';
   } catch (err) {

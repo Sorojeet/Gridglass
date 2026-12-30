@@ -14,6 +14,7 @@ from pathlib import Path
 
 import polars as pl
 
+from .ordered import ORDERED
 from .errors import ExportError, IngestError
 
 INPUT_FORMATS = {"csv", "tsv", "xlsx", "xls", "json", "ndjson"}
@@ -92,7 +93,7 @@ def workbook_tables(src: str | Path) -> list[tuple[str, pl.DataFrame]]:
             out.append((name, pl.DataFrame()))
             continue
         table = _with_header(grid, _resolve_header(AUTO, grid.head(TOP_ROWS).rows()))
-        out.append((name, infer_types(table.lazy()).collect() if table.width else table))
+        out.append((name, infer_types(table.lazy()).collect(optimizations=ORDERED) if table.width else table))
     return out
 
 
@@ -170,7 +171,7 @@ def ingest(src: str | Path, filename: str, dest: str | Path, *, sheet: str | Non
     columns = meta.collect_schema().names()
     if not columns:
         raise IngestError("This file has no columns.")
-    rows = meta.select(pl.len()).collect().item()
+    rows = meta.select(pl.len()).collect(optimizations=ORDERED).item()
     return IngestResult(rows=rows, columns=columns, format=fmt, sheets=sheets,
                         sheet=sheet if fmt in ("xlsx", "xls") else None,
                         header_row=header_row if fmt in HEADER_FORMATS else 0)
@@ -368,7 +369,7 @@ def infer_types(lf: pl.LazyFrame) -> pl.LazyFrame:
     if not names:
         return lf
 
-    sample = lf.select(names).head(1000).collect()
+    sample = lf.select(names).head(1000).collect(optimizations=ORDERED)
     plain, messy = {}, {}
     for name in names:
         kinds = _possible_types(sample.get_column(name))
@@ -410,7 +411,7 @@ def _choose(lf: pl.LazyFrame, candidates: dict[str, list[str]]) -> dict[str, tup
                           & (n.str.contains(_LEADING_ZERO) | n.str.contains(_LONG_WHOLE_PART))).sum().alias(f"keep{i}"))
         if "datetime" in kinds:
             exprs.append((filled & (_stamp(s).dt.time() != pl.time(0))).sum().alias(f"tod{i}"))
-    stats = (lf.with_columns(tidied) if tidied else lf).select(exprs).collect().row(0, named=True)
+    stats = (lf.with_columns(tidied) if tidied else lf).select(exprs).collect(optimizations=ORDERED).row(0, named=True)
 
     chosen: dict[str, tuple[str, bool] | None] = {}
     for i, (name, kinds) in enumerate(candidates.items()):
@@ -608,12 +609,12 @@ def export(lf: pl.LazyFrame, fmt: str, dest: str | Path, *, title: str = "Gridgl
                 raise ExportError(f"Column not found: '{missing[0]}'.")
             lf = lf.select(columns)
         if not split and fmt == "csv":
-            lf.collect().write_csv(dest, include_bom=True, float_precision=decimals)  # BOM: spreadsheet apps then open UTF-8 correctly
+            lf.collect(optimizations=ORDERED).write_csv(dest, include_bom=True, float_precision=decimals)  # BOM: spreadsheet apps then open UTF-8 correctly
             return dest
         if not split and fmt == "json":
-            lf.collect().write_json(dest)
+            lf.collect(optimizations=ORDERED).write_json(dest)
             return dest
-        df = lf.collect()
+        df = lf.collect(optimizations=ORDERED)
         parts = (_split(df, split_by, max_pages) if split_by else _chunks(df, split_rows, max_pages)) if split else None
         if parts and split_by and drop_split and df.width > 1:
             parts = [(label, part.drop(split_by)) for label, part in parts]
