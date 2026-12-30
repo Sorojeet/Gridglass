@@ -140,20 +140,25 @@ async function uploadFile(file, onProgress) {
 
 // ============================================================================ theme, toast, boot
 
-let themeTimer;
 function setTheme(theme, save = true) {
-  if (save) { // a tap on the button, not the first paint: let the colours glide
-    document.documentElement.classList.add('theming');
-    clearTimeout(themeTimer);
-    themeTimer = setTimeout(() => document.documentElement.classList.remove('theming'), 420);
-  }
-  document.documentElement.dataset.theme = theme;
-  nativeTheme(theme);
+  nativeTheme(theme); // the app's status and navigation bars
   if (save) try { localStorage.setItem('gg.theme', theme); } catch { /* private mode */ }
-  $('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#070B12' : '#EEF3F6');
   document.querySelectorAll('[data-action="theme"]').forEach((b) =>
     b.setAttribute('aria-label', theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'));
-  if (state.view === 'chart' && $('#chart')) requestAnimationFrame(renderChart);
+  const apply = () => {
+    document.documentElement.dataset.theme = theme;
+    $('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#070B12' : '#EEF3F6');
+    if (state.view === 'chart' && $('#chart')) renderChart();
+  };
+  // A tap on the button: the new colours fade in over a picture of the old ones. That's one image for the
+  // phone to blend, however long the page; animating every cell's colours made big tables stutter.
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!save || calm || !document.startViewTransition || document.hidden) { apply(); return; }
+  const root = document.documentElement;
+  root.classList.add('theme-fade');
+  const t = document.startViewTransition(apply);
+  [t.ready, t.updateCallbackDone].forEach((p) => p.catch(() => {}));
+  t.finished.catch(() => {}).finally(() => root.classList.remove('theme-fade'));
 }
 
 let toastTimer;
