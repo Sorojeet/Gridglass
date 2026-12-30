@@ -316,7 +316,7 @@ def test_index_and_static(client):
 
 def test_service_worker_at_root(client):
     r = client.get("/sw.js")
-    assert r.status_code == 200 and b"gridglass-v47" in r.data and r.headers["Cache-Control"] == "no-cache"
+    assert r.status_code == 200 and b"gridglass-v48" in r.data and r.headers["Cache-Control"] == "no-cache"
     r.close()
 
 
@@ -585,3 +585,12 @@ def test_preview_of_an_update_says_how_many_rows_match(client, file_id):
     amount = [c["name"] for c in data["columns"]].index("Amount")
     assert body["matched"] == sum(1 for r in data["rows"] if (r[amount] or 0) > 100) > 0
     assert "matched" not in client.post(f"/api/v1/files/{file_id}/preview", json={"steps": []}).get_json()
+
+
+def test_draft_summary(client, file_id):
+    cols = client.post(f"/api/v1/files/{file_id}/summary", json={"steps": []}).get_json()["columns"]
+    assert all({"name", "type", "rows", "blanks", "distinct", "min", "max", "bars"} == set(c) for c in cols)
+    kept = client.post(f"/api/v1/files/{file_id}/summary",
+                       json={"steps": [{"op": "keep_rows", "position": "top", "count": 1}]}).get_json()["columns"]
+    assert {c["rows"] for c in kept} == {1}                                   # the draft, not the saved file
+    assert client.post(f"/api/v1/files/{file_id}/summary", json={"steps": [{"op": "nope"}]}).status_code == 400

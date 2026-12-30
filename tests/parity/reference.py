@@ -14,7 +14,7 @@ import polars as pl
 
 from gridglass.engine.errors import GridglassError
 from gridglass.engine.io import export, ingest, top_rows
-from gridglass.engine.pipeline import build, distinct_values, open_source, preview, profile
+from gridglass.engine.pipeline import build, distinct_values, open_source, preview, profile, summary
 from gridglass.engine.steps import parse_steps
 
 OPS = ["remove_duplicates", "trim", "change_case", "remove_blank_rows", "remove_columns", "keep_columns",
@@ -368,7 +368,7 @@ def reference(folder: str, seed: int) -> dict:
             col = random.choice(r.collect_schema().names())
             from gridglass.engine.health import check
             res.update(normalized=[s.model_dump(mode="json") for s in parsed], preview=preview(r, 100000), health=check(r),
-                       page=preview(r, 7, 3), profile=profile(r), values_col=col, values=distinct_values(r, col, None, 5))
+                       page=preview(r, 7, 3), profile=profile(r), summary=summary(r), values_col=col, values=distinct_values(r, col, None, 5))
             if parsed[-1].op == "update_rows":
                 before = build(open_source(src), parsed[:-1], resolve=resolve)
                 res["matched"] = parsed[-1].matched(before, before.collect_schema())

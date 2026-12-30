@@ -13,6 +13,7 @@ from typing import Any
 
 import polars as pl
 
+from .ordered import ORDERED
 from .dtypes import friendly_dtype, is_text
 from .io import _NUM_FLOAT, _number_text, _plain_number
 
@@ -41,7 +42,7 @@ def check(lf: pl.LazyFrame) -> dict[str, Any]:
                 (col.drop_nulls().n_unique() - col.drop_nulls().str.strip_chars().str.to_lowercase().n_unique()).alias(f"variants{i}"),
                 (filled & _plain_number(_number_text(col.str.strip_chars())).str.contains(_NUM_FLOAT)).sum().alias(f"numbers{i}"),
             ]
-    stats = lf.select(exprs).collect().row(0, named=True)
+    stats = lf.select(exprs).collect(optimizations=ORDERED).row(0, named=True)
     rows = stats["rows"]
 
     columns, issues = [], []
@@ -70,7 +71,7 @@ def check(lf: pl.LazyFrame) -> dict[str, Any]:
         if filled and numbers < filled and numbers / filled >= NUMBERS_SHARE:
             others = (lf.select(pl.col(c)).filter(~blank[c] & ~_plain_number(_number_text(pl.col(c).str.strip_chars()))
                                                   .str.contains(_NUM_FLOAT))
-                      .unique(maintain_order=True).head(EXAMPLES).collect().get_column(c).to_list())
+                      .unique(maintain_order=True).head(EXAMPLES).collect(optimizations=ORDERED).get_column(c).to_list())
             issues.append({
                 "kind": "numbers_as_text", "column": c, "count": filled - numbers,
                 "message": f"‘{c}’ is almost all numbers, but {filled - numbers:,} "
@@ -121,7 +122,7 @@ def _variant_examples(lf: pl.LazyFrame, c: str) -> list[list[str]]:
     key = pl.col(c).str.strip_chars().str.to_lowercase()
     groups = (lf.select(pl.col(c)).drop_nulls().unique()
               .group_by(key.alias("_k")).agg(pl.col(c).sort().alias("v"), pl.len().alias("n"))
-              .filter(pl.col("n") > 1).sort(["n", "_k"], descending=[True, False]).head(EXAMPLES).collect())  # ties: A to Z
+              .filter(pl.col("n") > 1).sort(["n", "_k"], descending=[True, False]).head(EXAMPLES).collect(optimizations=ORDERED))  # ties: A to Z
     return [vals[:4] for vals in groups.get_column("v").to_list()]
 
 

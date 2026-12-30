@@ -151,7 +151,7 @@ def test_excel_and_the_data_check_stay_on_the_phone(phone, tmp_path):
     page.wait_for_selector("#pv table")
     page.select_option("#sheet", "People")                # the second sheet: its title row is skipped
     expect(page.locator("#pv thead")).to_contain_text("Joined")
-    expect(page.locator("#pv tbody")).to_contain_text("2024-04-01")
+    expect(page.locator("#pv tbody")).to_contain_text("1 Apr 2024")
     page.click('[data-action="check"]')                   # the data check, on the phone too
     expect(page.locator("#health")).to_contain_text("Looked at all 3 rows")
     expect(page.locator("#health")).to_contain_text("1 row is an exact copy of another row.")

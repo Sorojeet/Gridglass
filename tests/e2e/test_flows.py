@@ -754,13 +754,13 @@ def test_show_all_rows_in_pages_of_1000(phone, tmp_path):
     expect(page.locator(".pager-text")).to_have_text("Rows 1–1,000 of 2,500 · page 1 of 3")
     expect(page.locator('[data-page="prev"]')).to_be_disabled()
     page.click('[data-page="next"]')
-    expect(page.locator("#pv tbody tr").first.locator("td").first).to_have_text("1000")
+    expect(page.locator("#pv tbody tr").first.locator("th").first).to_have_text("1000")
     page.click('[data-page="next"]')
     expect(rows).to_have_count(500)
     expect(page.locator('[data-page="next"]')).to_be_disabled()
     page.select_option("#s0o", "desc")                         # changing options goes back to page 1
     expect(page.locator(".pager-text")).to_contain_text("Rows 1–1,000")
-    expect(page.locator("#pv tbody tr").first.locator("td").first).to_have_text("2499")
+    expect(page.locator("#pv tbody tr").first.locator("th").first).to_have_text("2499")
     page.click('[data-page="less"]')
     expect(rows).to_have_count(50)
 
@@ -2229,3 +2229,97 @@ def test_android_loading_screen_fades_after_first_screen(phone):
     assert "booting" not in (page.locator("body").get_attribute("class") or "")
     page.goto(phone.base + "/")
     expect(page.locator("#boot")).to_have_count(0)  # the website never shows it
+
+
+# ----------------------------------------------------------------------------- the preview's look
+
+def _sorted_by_amount(phone):
+    page = phone.upload_sample("sort_rows")
+    page.select_option("#s0c", "Amount")
+    expect(page.locator("#pv tbody tr").first).to_contain_text("136.5")
+    return page
+
+
+def test_preview_brings_the_tools_column_into_view(phone):
+    page = _sorted_by_amount(phone)
+    head = page.locator("#pv thead th.on")
+    expect(head).to_have_text("Amount")
+    expect(head.locator("svg")).to_have_attribute("aria-label", "sorted low to high")
+    expect(page.locator("#pv-foot")).to_contain_text("of 6")
+    box, on, first = (page.locator(s).bounding_box() for s in ("#pv", "#pv thead th.on", "#pv thead th >> nth=0"))
+    assert first["x"] + first["width"] <= on["x"] + 1 and on["x"] + on["width"] <= box["x"] + box["width"] + 1   # on screen, not hidden
+    assert abs(first["x"] - box["x"]) < 3                                    # the first column stays put
+    expect(page.locator("#pv tbody tr").first).to_contain_text("7 Jul 2026")  # friendly dates here…
+    page.click("#apply")
+    assert "2026-07-07" in open(download(page, "csv"), encoding="utf-8-sig").read()  # …not in the file
+
+
+def test_open_a_row_in_full(phone):
+    page = _sorted_by_amount(phone)
+    page.locator("#pv tbody tr").nth(3).click()
+    row = page.locator("dialog.pv-row")
+    expect(row.locator("h2")).to_have_text("Row 4 of 45")
+    expect(row.locator("dl")).to_contain_text("14 May 2026")
+    expect(row.locator(".pv-blank")).to_have_count(2)
+    row.locator('[data-go="1"]').click()
+    row.locator('[data-go="1"]').click()
+    expect(row.locator("h2")).to_have_text("Row 6 of 45")
+    page.go_back()                                                           # Back closes it and stays on the tool
+    expect(row).to_have_count(0)
+    expect(page.locator("#pv table")).to_be_visible()
+    page.locator("#pv").focus()
+    page.keyboard.press("Enter")                                             # and the keyboard can open one
+    expect(row).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(row).to_have_count(0)
+    page.wait_for_timeout(200)
+    assert page.url.endswith("#/tool/sort_rows")
+
+
+def test_cards_are_remembered(phone):
+    page = _sorted_by_amount(phone)
+    page.click('[data-pv="cards"]')
+    expect(page.locator(".pv-card")).to_have_count(45)
+    expect(page.locator(".pv-card").first).to_contain_text("Amount 136.5")
+    page.reload()
+    expect(page.locator(".pv-card").first).to_be_visible()
+    page.click('[data-pv="table"]')
+    expect(page.locator("#pv table")).to_be_visible()
+
+
+def test_column_summaries_cover_every_row(phone, tmp_path):
+    f = tmp_path / "big.csv"
+    f.write_text("n,label\n" + "".join(f"{i},{'' if i % 4 == 0 else 'abcde'[i % 5]}\n" for i in range(1, 2001)))
+    page = phone.open("/#/tool/sort_rows")
+    page.set_input_files("#file", str(f))
+    page.wait_for_selector("#pv table")
+    page.click('[data-pv="summary"]')
+    heads = page.locator("#pv thead th")
+    expect(heads.nth(0)).to_contain_text("1 to 2000")                        # not just the 50 rows on screen
+    expect(heads.nth(1)).to_contain_text("5 different")
+    expect(heads.nth(1)).to_contain_text("500 blank")
+    page.click('[data-pv="summary"]')
+    expect(page.locator(".pv-sum")).to_have_count(0)
+
+
+def test_find_and_full_screen(phone):
+    page = _sorted_by_amount(phone)
+    page.click('[data-pv="full"]')
+    expect(page.locator("dialog.pv-full #pv table")).to_be_visible()
+    page.click('[data-pv="find"]')
+    page.fill("#pv-q", "pune")
+    expect(page.locator("#pv .hit")).to_have_count(9)
+    expect(page.locator("#pv-found")).to_have_text("1 of 9")
+    page.keyboard.press("Enter")
+    expect(page.locator("#pv-found")).to_have_text("2 of 9")
+    page.fill("#pv-q", "zzz")
+    expect(page.locator("#pv-found")).to_have_text("Not in these rows")
+    page.locator("#pv tbody tr").first.click()                               # a row opens on top; Back closes one at a time
+    expect(page.locator("dialog.pv-row")).to_be_visible()
+    page.go_back()
+    expect(page.locator("dialog.pv-row")).to_have_count(0)
+    expect(page.locator("dialog.pv-full")).to_be_visible()
+    page.click('[data-pv="full"]')
+    expect(page.locator("dialog.pv-full")).to_have_count(0)
+    page.select_option("#s0o", "desc")                                       # back in place, still working
+    expect(page.locator("main .preview #pv tbody tr").first).to_contain_text("986.5")

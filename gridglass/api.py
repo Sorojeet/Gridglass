@@ -11,6 +11,7 @@
     PUT    /files/<id>/header              {"row": n} use row n (0 = first) as headers; {"row": null} = none (clears steps)
     GET    /files/<id>/preview             preview with the saved steps (?limit=&offset= to page)
     POST   /files/<id>/preview             preview a draft {"steps": [...]} without saving
+    POST   /files/<id>/summary             what each column of a draft holds: blanks, distinct, min, max, bars
     GET    /files/<id>/columns             column stats after the saved steps (?upto=n: after the first n)
     GET    /files/<id>/values?column=      distinct values of a column with counts (filter dropdown)
     PUT    /files/<id>/steps               replace all steps {"steps": [...]}
@@ -32,7 +33,7 @@ from typing import Any
 from flask import Blueprint, current_app, jsonify, request, send_file
 
 from .engine import (OPS, ExportError, GridglassError, IngestError, InvalidStepsError, build, distinct_values,
-                     open_source, parse_steps, preview, profile)
+                     open_source, parse_steps, preview, profile, summary)
 from .engine.io import EXPORT_FORMATS, export
 from .engine.steps import DECIMALS, UpdateRows
 from .limits import from_config, limiter
@@ -244,6 +245,14 @@ def draft_preview(file_id):
         _, before = _steps_and_frame(file_id, raw[:-1])
         out["matched"] = steps[-1].matched(before, before.collect_schema())
     return jsonify(out)
+
+
+@bp.post("/files/<file_id>/summary")
+def draft_summary(file_id):
+    """What each column of the previewed result holds, over all its rows (the preview's column summaries)."""
+    raw = _body().get("steps", store().meta(file_id)["steps"])
+    _, lf = _steps_and_frame(file_id, raw)
+    return jsonify(columns=summary(lf))
 
 
 @bp.get("/files/<file_id>/values")

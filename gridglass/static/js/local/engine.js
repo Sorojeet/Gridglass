@@ -42,6 +42,43 @@ export function profile(t, sample = 3) {
   });
 }
 
+const BARS = 8;
+
+/** pipeline.summary: blanks, distinct values, min, max and bars for each column, over every row. */
+export function summary(t) {
+  const n = rowsOf(t);
+  return t.names.map((name, c) => {
+    const type = t.types[c];
+    const ranged = ['integer', 'decimal', 'date', 'datetime'].includes(type);
+    const distinct = new Map();
+    let blanks = 0;
+    let lo = null; let hi = null;
+    for (const v of t.columns[c]) {
+      if (v === null) { blanks += 1; continue; }
+      const k = key(v);
+      distinct.set(k, (distinct.get(k) || 0) + 1);
+      if (!ranged || (type === 'decimal' && !Number.isFinite(v))) continue;
+      if (lo === null || v < lo) lo = v;
+      if (hi === null || v > hi) hi = v;
+    }
+    let bars = [];
+    const plo = lo === null ? null : Number(lo); // days, or microseconds
+    const phi = hi === null ? null : Number(hi);
+    if (plo !== null && phi > plo) {
+      const scale = BARS / (phi - plo);
+      if (scale && Number.isFinite(scale)) {
+        bars = new Array(BARS).fill(0);
+        for (const v of t.columns[c]) {
+          if (v === null || (type === 'decimal' && !Number.isFinite(v))) continue;
+          bars[Math.max(0, Math.min(BARS - 1, Math.floor((Number(v) - plo) * scale)))] += 1;
+        }
+      }
+    } else if (!ranged && distinct.size >= 2 && distinct.size <= BARS) bars = [...distinct.values()].sort((a, b) => b - a);
+    const show = (v) => { const x = v === null ? null : cell(v, type); return x === 0 ? 0 : x; }; // no "-0"
+    return { name, type, rows: n, blanks, distinct: distinct.size, min: show(lo), max: show(hi), bars };
+  });
+}
+
 /** pipeline.distinct_values: the values in a column with counts, for the filter's dropdown. */
 export function distinctValues(t, column, query = null, limit = 200) {
   const c = t.names.indexOf(column);
