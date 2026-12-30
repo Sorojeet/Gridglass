@@ -606,7 +606,8 @@ def test_size_limit_checked_before_upload(phone, tmp_path):
     phone.page.route("**/api/v1/config", lambda r: r.fulfill(json={"max_upload_mb": 0.001, "retention_minutes": 60}))
     big = tmp_path / "big.csv"
     big.write_text("A\n" + "1\n" * 2000)
-    page = phone.open("/#/tool/trim")
+    with phone.page.expect_response("**/api/v1/config"):
+        page = phone.open("/#/tool/trim")
     page.wait_for_timeout(200)
     page.set_input_files("#file", str(big))
     expect(page.locator("#toast")).to_contain_text("The limit is")
@@ -647,13 +648,22 @@ def test_dark_mode_follows_phone_then_remembers_choice(make_phone):
     expect(page.locator('[data-action="theme"]')).to_have_attribute("aria-label", "Switch to dark mode")
 
 
+def test_two_quick_theme_taps_end_where_they_started(phone):
+    page = phone.open("/")
+    before = page.evaluate("document.documentElement.dataset.theme")
+    page.evaluate("""() => { const b = document.querySelector('[data-action="theme"]'); b.click(); b.click(); }""")
+    page.wait_for_timeout(800)
+    assert page.evaluate("document.documentElement.dataset.theme") == before
+    assert page.evaluate("localStorage.getItem('gg.theme')") == before
+
+
 def test_keyboard_only(phone):
     page = phone.open("/")
     page.keyboard.press("Tab")  # skip link
     expect(page.locator(".skip")).to_be_focused()
     page.focus('[data-action="theme"]')
     page.keyboard.press("Enter")
-    assert page.evaluate("document.documentElement.dataset.theme") == "dark"
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")  # after a short fade
     page.focus('a.tool-card[href="#/tool/trim"]')
     page.keyboard.press("Enter")
     expect(page.locator("h1")).to_have_text("Trim spaces")
@@ -1344,7 +1354,7 @@ def test_tool_page_leads_into_the_app(phone):
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     before = page.evaluate("document.documentElement.dataset.theme")
     page.click('[data-action="theme"]')
-    assert page.evaluate("document.documentElement.dataset.theme") != before
+    expect(page.locator("html")).not_to_have_attribute("data-theme", before)
     page.locator(".faqs summary").first.click()
     expect(page.locator(".faqs details").first).to_have_attribute("open", "")
     page.locator("a.btn", has_text="Open Stack files").first.click()

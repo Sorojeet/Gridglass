@@ -140,13 +140,18 @@ async function uploadFile(file, onProgress) {
 
 // ============================================================================ theme, toast, boot
 
+let nextTheme = null; // chosen, but its fade hasn't started yet: a quick second tap must count from it
+let themeFade = null;
+const themeNow = () => nextTheme ?? document.documentElement.dataset.theme;
 function setTheme(theme, save = true) {
+  nextTheme = theme;
   nativeTheme(theme); // the app's status and navigation bars
   if (save) try { localStorage.setItem('gg.theme', theme); } catch { /* private mode */ }
   document.querySelectorAll('[data-action="theme"]').forEach((b) =>
     b.setAttribute('aria-label', theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'));
   const apply = () => {
     document.documentElement.dataset.theme = theme;
+    if (nextTheme === theme) nextTheme = null;
     $('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#070B12' : '#EEF3F6');
     if (state.view === 'chart' && $('#chart')) renderChart();
   };
@@ -157,8 +162,9 @@ function setTheme(theme, save = true) {
   const root = document.documentElement;
   root.classList.add('theme-fade');
   const t = document.startViewTransition(apply);
+  themeFade = t;
   [t.ready, t.updateCallbackDone].forEach((p) => p.catch(() => {}));
-  t.finished.catch(() => {}).finally(() => root.classList.remove('theme-fade'));
+  t.finished.catch(() => {}).finally(() => { if (themeFade === t) root.classList.remove('theme-fade'); });
 }
 
 let toastTimer;
@@ -194,7 +200,7 @@ async function boot() {
   receiveFiles(openFromDevice); // Android app: files shared to Gridglass
   document.addEventListener('click', (e) => {
     if (e.target.closest('[data-action="theme"]')) {
-      setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+      setTheme(themeNow() === 'dark' ? 'light' : 'dark');
     }
     if (e.target.closest('[data-action="rate"]')) openRating(location.hash.replace(/^#\/?/, '').split(/[/?]/)[0] || 'home');
   });
@@ -291,7 +297,7 @@ function topbar({ back, title, close, edit, help, guides, upload } = {}) {
       ? `<span class="topbar-title">${esc(title || '')}</span>`
       : `<a class="brand" href="#/" aria-label="Gridglass home">${logo()}<span>Gridglass</span></a>`;
   const right = close ? `<a class="icon-btn" href="${close}" aria-label="Close">${ui('close')}</a>` : '';
-  const label = document.documentElement.dataset.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
+  const label = themeNow() === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
   const aid = help
     ? `<a class="icon-btn glass" href="/tools/${help.slug}" aria-label="How to use ${esc(help.label)}" title="How to use ${esc(help.label)}">${ui('help')}</a>`
     : guides ? `<a class="top-link glass" href="/guides">${ui('help')}<span>Guides</span></a>` : '';
