@@ -1,4 +1,4 @@
-// The preview: a table with its first column held in place and the tool's column highlighted, or the same rows
+// The preview: a table with the tool's column highlighted (and its first column held in place, if pinned), or the same rows
 // as cards; optional summaries above the columns; find, full screen, and any row opened in full.
 // Dates are shown the friendly way (7 Jul 2026) here only: downloads keep them as they are.
 import { UI, icon } from './tools.js';
@@ -13,7 +13,7 @@ const CARD_FIELDS = 8; // more columns than this: the rest are a tap away
 const BLOCK = 20;        // rows in one <tbody>
 const PREFS = 'gg.preview';
 
-export const prefs = { cards: false, summary: false };
+export const prefs = { cards: false, summary: false, pin: false };
 try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS)) || {}); } catch { /* private mode */ }
 function savePrefs() { try { localStorage.setItem(PREFS, JSON.stringify(prefs)); } catch { /* private mode */ } }
 
@@ -116,7 +116,7 @@ export function tableHtml(pv, { decimals = null, focus = [], sort = {}, summary,
     const t = v === null ? '' : ` title="${esc(raw(v, cols[i].type, decimals))}"`;
     return i ? `<td class="${cols[i].cls.trim()}"${t}>${cell(v, cols[i])}</td>` : `<th scope="row" class="${cols[i].cls.trim()}"${t}>${cell(v, cols[i])}</th>`;
   }).join('')}</tr>`;
-  // In blocks of rows: the first column is only held in place in the blocks near the screen (wireRows),
+  // In blocks of rows: a pinned first column is only held in place in the blocks near the screen (wireRows),
   // because a browser keeping a thousand cells in place scrolls badly.
   let body = '';
   for (let k = 0; k < pv.rows.length; k += BLOCK) body += `<tbody${k ? '' : ' class="near"'}>${pv.rows.slice(k, k + BLOCK).map((r, n) => row(r, k + n)).join('')}</tbody>`;
@@ -209,6 +209,7 @@ export function toolbarHtml() {
     <div class="seg pv-seg" role="group" aria-label="Show rows as">
       <button type="button" data-pv="table" aria-pressed="${!prefs.cards}">Table</button>
       <button type="button" data-pv="cards" aria-pressed="${prefs.cards}">Cards</button></div>
+    <button type="button" class="icon-btn" data-pv="pin" aria-pressed="${prefs.pin}" aria-label="Pin the first column" title="Pin the first column">${ui('pin')}</button>
     <button type="button" class="icon-btn" data-pv="summary" aria-pressed="${prefs.summary}" aria-label="Column summaries" title="Column summaries">${ui('stats')}</button>
     <button type="button" class="icon-btn" data-pv="find" aria-expanded="false" aria-controls="pv-find" aria-label="Find in the preview" title="Find in the preview">${ui('search')}</button>
     <button type="button" class="icon-btn" data-pv="full" aria-label="Full screen" title="Full screen">${ui('expand')}</button></div>
@@ -223,7 +224,7 @@ export function toolbarHtml() {
  * Returns { draw(pv, opts), clear() }; draw again whenever the rows, the look or the summaries change.
  */
 export function wireRows(box, foot = null) {
-  let pv = null; let opts = {}; let lastFocus = null; let queued = false;
+  let pv = null; let opts = {}; let lastFocus = null; let look = null; let queued = false;
   let places = null; let drawn = -1; // each header's [left, width] in the table, measured once per drawing
   const near = 'IntersectionObserver' in window
     ? new IntersectionObserver((list) => list.forEach((e) => e.target.classList.toggle('near', e.isIntersecting)), { root: box, rootMargin: '250px 0px' }) : null;
@@ -241,9 +242,10 @@ export function wireRows(box, foot = null) {
     if (!places.length || !width) return;
     drawn = box.scrollLeft;
     if (box.scrollWidth <= width + 2) { foot.innerHTML = `<span>${matchMedia('(hover: hover)').matches ? 'Click' : 'Tap'} a row to see it in full</span>`; return; }
-    const on = places.map(([l, w], i) => { const mid = l + w / 2 - drawn; return !i || (mid > places[0][1] && mid < width); });
-    const first = on.indexOf(true, 1); const last = on.lastIndexOf(true); const n = places.length;
-    const text = first < 1 ? `Column 1 of ${num(n)}` : `Columns ${num(first === 1 ? 1 : first + 1)} to ${num(last + 1)} of ${num(n)}`;
+    const on = places.map(([l, w], i) => { const mid = l + w / 2 - drawn; return prefs.pin ? !i || (mid > places[0][1] && mid < width) : mid > 0 && mid < width; });
+    const first = on.indexOf(true, prefs.pin ? 1 : 0); const last = on.lastIndexOf(true); const n = places.length;
+    const from = prefs.pin && first === 1 ? 0 : Math.max(0, first);
+    const text = last <= from ? `Column ${num(from + 1)} of ${num(n)}` : `Columns ${num(from + 1)} to ${num(last + 1)} of ${num(n)}`;
     const html = `<span>${text}</span>${n <= 14 ? `<svg aria-hidden="true" viewBox="0 0 ${n * 16} 6" width="${n * 16}" height="6">${on.map((o, i) => `<rect class="${o ? 'on' : ''}" x="${i * 16}" width="12" height="6" rx="3"/>`).join('')}</svg>` : ''}`;
     if (foot.innerHTML !== html) foot.innerHTML = html;
   }
@@ -261,30 +263,40 @@ export function wireRows(box, foot = null) {
     const row = [...box.querySelectorAll('[data-row]')].find((r) => r.getBoundingClientRect().bottom > top + 4);
     if (row) openRow(pv, Number(row.dataset.row), opts);
   });
+  const focusAt = () => pv?.columns.findIndex((c) => c.name === opts.focus?.[0]) ?? -1;
+  function focusOnScreen() { // is the tool's column at least partly in view?
+    const at = !opts.cards && places?.[focusAt()];
+    return Boolean(at) && at[0] + at[1] > box.scrollLeft && at[0] < box.scrollLeft + box.clientWidth;
+  }
+  function align() { // bring the tool's column into view, stopping at a column's edge
+    const heads = [...box.querySelectorAll('.pv-table thead th')];
+    const t = focusAt();
+    if (t < 1 || !heads[t]) return;
+    const pin = prefs.pin ? heads[0].offsetWidth : 0;
+    const right = heads[t].offsetLeft + heads[t].offsetWidth;
+    if (box.scrollLeft + box.clientWidth >= right && heads[t].offsetLeft >= box.scrollLeft + pin && !box.scrollLeft) return; // fits as it is
+    let from = t; // as many columns before it as fit
+    while (from > (prefs.pin ? 1 : 0) && right - heads[from - 1].offsetLeft + pin <= box.clientWidth) from -= 1;
+    box.scrollLeft = heads[from].offsetLeft - pin;
+  }
   return {
     draw(next, o = {}) {
+      const seen = focusOnScreen(); // before the rows change
       pv = next; opts = o;
       box.innerHTML = o.cards ? cardsHtml(pv, o) : tableHtml(pv, o);
       box.classList.toggle('as-cards', Boolean(o.cards));
       near?.disconnect();
-      box.querySelectorAll('.pv-table tbody').forEach((b) => (near ? near.observe(b) : b.classList.add('near')));
+      box.classList.toggle('pinned', prefs.pin);
+      if (prefs.pin) box.querySelectorAll('.pv-table tbody').forEach((b) => (near ? near.observe(b) : b.classList.add('near')));
       const target = o.focus?.[0] ?? null;
-      if (!o.cards && target && target !== lastFocus) { // bring the tool's column into view, once
-        const heads = [...box.querySelectorAll('.pv-table thead th')];
-        const t = pv.columns.findIndex((c) => c.name === target);
-        const pin = heads[0]?.offsetWidth || 0;
-        const right = t > 0 ? heads[t].offsetLeft + heads[t].offsetWidth : 0;
-        if (t > 0 && (right > box.scrollLeft + box.clientWidth || heads[t].offsetLeft < box.scrollLeft + pin)) {
-          let from = t; // stop at a column's edge, with as many columns before it as fit
-          while (from > 1 && right - heads[from - 1].offsetLeft + pin <= box.clientWidth) from -= 1;
-          box.scrollLeft = heads[from].offsetLeft - pin;
-        }
-      }
+      const now = JSON.stringify([prefs.pin, prefs.summary]); // these change how much room there is
+      if (!o.cards && target && (target !== lastFocus || (now !== look && seen))) align();
+      look = now;
       lastFocus = target;
       measure();
     },
     /** Fill in the column summaries once they arrive (the rows stay where they are). */
-    fill(stats) { box.querySelectorAll('.pv-table thead .pv-sum-wait').forEach((el, i) => { el.outerHTML = summaryCell(stats[i]) || ''; }); measure(); },
+    fill(stats) { const seen = focusOnScreen(); box.querySelectorAll('.pv-table thead .pv-sum-wait').forEach((el, i) => { el.outerHTML = summaryCell(stats[i]) || ''; }); if (seen) align(); measure(); },
     clear() { pv = null; places = null; lastFocus = null; if (foot) foot.hidden = true; },
   };
 }
@@ -299,7 +311,7 @@ export function wireFind(section, box) {
     at = (at + 1) % hits.length;
     const el = hits[at];
     el.classList.add('hit-now');
-    const pin = el.tagName === 'TD' ? $('.pv-table tbody th', box)?.offsetWidth || 0 : 0;
+    const pin = prefs.pin && el.tagName === 'TD' ? $('.pv-table tbody th', box)?.offsetWidth || 0 : 0;
     const a = box.getBoundingClientRect(); const r = el.getBoundingClientRect();
     if (r.top < a.top + 60 || r.bottom > a.bottom) box.scrollTop += r.top - a.top - a.height / 2;
     if (r.left < a.left + pin || r.right > a.right) box.scrollLeft += r.left - a.left - pin - 12;
@@ -356,11 +368,13 @@ export function fullScreen(section, box) {
 
 /** A tap on Table, Cards or summaries: remember it. Returns what was pressed. */
 export function setLook(section, what) {
-  if (what === 'summary') prefs.summary = !prefs.summary; else prefs.cards = what === 'cards';
+  if (what === 'summary' || what === 'pin') prefs[what] = !prefs[what]; else prefs.cards = what === 'cards';
   savePrefs();
   $('[data-pv="table"]', section).setAttribute('aria-pressed', String(!prefs.cards));
   $('[data-pv="cards"]', section).setAttribute('aria-pressed', String(prefs.cards));
-  const sum = $('[data-pv="summary"]', section);
-  sum.setAttribute('aria-pressed', String(prefs.summary));
-  sum.hidden = prefs.cards;
+  ['pin', 'summary'].forEach((k) => { // for the table only
+    const b = $(`[data-pv="${k}"]`, section);
+    b.setAttribute('aria-pressed', String(prefs[k]));
+    b.hidden = prefs.cards;
+  });
 }

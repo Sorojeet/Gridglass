@@ -2246,12 +2246,30 @@ def test_preview_brings_the_tools_column_into_view(phone):
     expect(head).to_have_text("Amount")
     expect(head.locator("svg")).to_have_attribute("aria-label", "sorted low to high")
     expect(page.locator("#pv-foot")).to_contain_text("of 6")
-    box, on, first = (page.locator(s).bounding_box() for s in ("#pv", "#pv thead th.on", "#pv thead th >> nth=0"))
-    assert first["x"] + first["width"] <= on["x"] + 1 and on["x"] + on["width"] <= box["x"] + box["width"] + 1   # on screen, not hidden
-    assert abs(first["x"] - box["x"]) < 3                                    # the first column stays put
+    box, on = (page.locator(s).bounding_box() for s in ("#pv", "#pv thead th.on"))
+    assert box["x"] <= on["x"] + 1 and on["x"] + on["width"] <= box["x"] + box["width"] + 1   # on screen
     expect(page.locator("#pv tbody tr").first).to_contain_text("7 Jul 2026")  # friendly dates here…
     page.click("#apply")
     assert "2026-07-07" in open(download(page, "csv"), encoding="utf-8-sig").read()  # …not in the file
+
+
+def test_pin_the_first_column(phone):
+    page = _sorted_by_amount(phone)
+    pin = page.locator('[data-pv="pin"]')
+    left = "() => { const b = document.querySelector('#pv'); b.scrollLeft = 200; return ['thead', 'tbody'].map((s) => Math.round(b.querySelector(s + ' th').getBoundingClientRect().left - b.getBoundingClientRect().left)); }"
+    expect(pin).to_have_attribute("aria-pressed", "false")                   # off until asked for
+    assert page.evaluate(left) == [-200, -200]
+    pin.click()
+    expect(pin).to_have_attribute("aria-pressed", "true")
+    edges = page.evaluate("[...document.querySelectorAll('#pv thead th')].map((h) => Math.round(h.getBoundingClientRect().left))")
+    first = page.locator("#pv thead th").first.bounding_box()
+    assert any(abs(x - first["x"] - first["width"]) <= 2 for x in edges[1:])  # lined up: no column half hidden
+    assert all(abs(x) <= 1 for x in page.evaluate(left))                     # held in place, heading and rows
+    page.reload()                                                            # remembered
+    page.wait_for_selector("#pv table")
+    expect(pin).to_have_attribute("aria-pressed", "true")
+    pin.click()
+    assert page.evaluate(left) == [-200, -200]
 
 
 def test_open_a_row_in_full(phone):

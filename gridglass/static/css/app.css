@@ -802,8 +802,8 @@ body:has(.chart-custom[open]) main[data-screen="options"] > .action-bar { positi
 
 /* ----------------------------------------------------------------- the preview (preview.js) */
 .pv-main { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.pv-tools { display: flex; align-items: center; gap: 4px; }
-.pv-seg { flex: 0 1 190px; margin-right: auto; }
+.pv-tools { display: flex; align-items: center; gap: 2px; }
+.pv-seg { flex: 0 1 190px; min-width: 0; margin-right: auto; }
 .pv-tools .icon-btn { width: 46px; height: 46px; }
 .pv-tools .icon-btn[aria-pressed="true"], .pv-tools .icon-btn[aria-expanded="true"] { color: var(--accent); background: var(--pv-on-head); }
 .pv-find { display: flex; align-items: center; gap: 8px; }
@@ -822,11 +822,12 @@ body:has(.chart-custom[open]) main[data-screen="options"] > .action-bar { positi
 .pv-table thead th small { padding-bottom: 8px; }
 .pv-table .pv-name { overflow: hidden; text-overflow: ellipsis; }
 .pv-table thead + tbody tr:first-child > * { border-top: 0; }
-.pv-table tbody th { position: static; }
-.pv-table .near th, .pv-table thead th:first-child { position: sticky; left: -1px; box-shadow: -2px 0 0 var(--pv-pin); }
-.pv-table tbody th, .pv-table thead th:first-child { border-right: 1px solid var(--pv-edge); max-width: 150px; }
-.pv-table tbody th { top: auto; z-index: 1; font-weight: 600; color: var(--muted); background: var(--pv-pin); }
-.pv-table thead th:first-child { z-index: 3; box-shadow: -2px 0 0 var(--pv-head); }
+.pv-table tbody th { position: static; top: auto; font-weight: inherit; color: inherit; }
+/* The first column pinned (its button): it stays in place while the others slide under it. */
+.pinned .pv-table .near th, .pinned .pv-table thead th:first-child { position: sticky; left: -1px; box-shadow: -2px 0 0 var(--pv-pin); }
+.pinned .pv-table tbody th, .pinned .pv-table thead th:first-child { border-right: 1px solid var(--pv-edge); max-width: 150px; }
+.pinned .pv-table tbody th { z-index: 1; font-weight: 600; color: var(--muted); background: var(--pv-pin); }
+.pinned .pv-table thead th:first-child { z-index: 3; box-shadow: -2px 0 0 var(--pv-head); }
 .pv-table .num { text-align: right; }
 .pv-table tbody .on { background: var(--pv-on); font-weight: 700; color: var(--ink); }
 .pv-table thead .on { background: var(--pv-on-head); color: var(--accent); }
